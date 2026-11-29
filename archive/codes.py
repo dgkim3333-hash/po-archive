@@ -1,0 +1,137 @@
+"""공장코드.xlsx: 고객 품목코드 → 공장 품목코드 · 사양 코드. 없는 품목만 새 줄로 넣고, 있는 값은 바꾸지 않는다."""
+import io
+import os
+from datetime import datetime
+from pathlib import Path
+
+import openpyxl
+from openpyxl.styles import Font
+
+from archive.keys import item_code, spec_key, squash
+from archive.store import backup_copy
+
+CODE_FILE = "공장코드.xlsx"
+CUSTOMER, FACTORY, SPEC, NAME, SOURCE, DAY, NOTE, MEMO = "고객 품목코드", "공장 품목코드", "공장 사양 코드", "품명", "출처", "넣은 날", "확인", "메모"
+CODE_COLUMNS = [CUSTOMER, FACTORY, SPEC, NAME, SOURCE, DAY, NOTE, MEMO]
+
+
+class CodeError(Exception):
+    """메시지는 사용자에게 그대로 보인다."""
+
+
+def _text(value) -> str:
+    if value is None or isinstance(value, bool):
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return str(value).strip()
+
+
+def load_codes(path: Path) -> dict[str, tuple[str, str, str]]:
+    """열쇠 item_code(고객 품목코드) → (고객 품목코드, 공장 품목코드, 사양 코드). 파일이 없으면 빈 표."""
+    path = Path(path)
+    if not path.exists():
+        return {}
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(path.read_bytes()), data_only=True)
+    except Exception as e:
+        raise CodeError(f"{CODE_FILE} 를 열지 못했습니다(엑셀에 열려 있으면 닫으세요): {e}") from None
+    try:
+        rows = list(wb.worksheets[0].iter_rows(values_only=True))
+    finally:
+        wb.close()
+    header = [_text(v) for v in (rows[0] if rows else [])]
+    if CUSTOMER not in header or FACTORY not in header:
+        raise CodeError(f"{CODE_FILE} 첫 줄(머리글)에 '{CUSTOMER}' 와 '{FACTORY}' 열이 있어야 합니다")
+    at = {name: header.index(name) for name in (CUSTOMER, FACTORY, SPEC) if name in header}
+
+    def cell(row, name):
+        i = at.get(name)
+        return _text(row[i]) if i is not None and i < len(row) else ""
+    table: dict[str, tuple[str, str, str]] = {}
+    for row in rows[1:]:
+        customer, factory = cell(row, CUSTOMER), cell(row, FACTORY)
+        if not customer or not factory:
+            continue
+        key = item_code(customer)
+        old = table.get(key)
+        if old is None:
+            table[key] = (customer, factory, cell(row, SPEC))
+        elif squash(old[1]) != squash(factory):
+            raise CodeError(f"{CODE_FILE} 에 같은 품목이 다른 공장 코드로 두 줄 있습니다({old[0]} → {old[1]} / {customer} → {factory}). "
+                            "표를 먼저 고친 뒤 다시 하세요(아무것도 넣지 않았습니다)")
+        elif cell(row, SPEC) and not old[2]:
+            table[key] = (old[0], old[1], cell(row, SPEC))
+    return table
+
+
+def add_codes(path: Path, entries: list[tuple[str, str, str, str, str, str]], now: datetime, backup_dir: Path) -> dict[str, list[str]]:
+    """entries: (고객 품목코드, 공장 품목코드, 사양 코드, 품명, 출처, 확인 글). 돌려주는 것: added · filled · same · different.
+
+    없는 품목은 새 줄. 공장 코드가 같고 표의 사양 칸만 비었으면 그 칸을 채운다. 공장 코드가 다르면 바꾸지 않는다(different).
+    """
+    path = Path(path)
+    table = load_codes(path)
+    report: dict[str, list[str]] = {"added": [], "filled": [], "same": [], "different": []}
+    fresh: list[tuple] = []
+    fills: dict[str, tuple[str, str]] = {}
+    for customer, factory, spec, name, source, note in entries:
+        key = item_code(customer)
+        old = table.get(key)
+        if old is None:
+            fresh.append((customer, factory, spec, name, source, note))
+            table[key] = (customer, factory, spec)
+        elif squash(old[1]) != squash(factory):
+            report["different"].append(f"{customer}: 표 {old[1]} · 서류 {factory}({source})")
+        elif spec and not spec_key(old[2]):
+            fills[key] = (customer, spec)
+            table[key] = (old[0], old[1], spec)
+        else:
+            report["same"].append(customer)
+    if not fresh and not fills:
+        return report
+    if path.exists():
+        wb = openpyxl.load_workbook(path)
+        ws = wb.worksheets[0]
+        backup_copy(path, backup_dir, now)
+    else:
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "공장코드"
+        for c, head in enumerate(CODE_COLUMNS, start=1):
+            ws.cell(1, c, head).font = Font(bold=True)
+        for letter, width in zip("ABCDEFGH", (18, 26, 26, 20, 28, 12, 34, 20)):
+            ws.column_dimensions[letter].width = width
+        ws.freeze_panes = "A2"
+    try:
+        header = [_text(c.value) for c in ws[1]]
+        for column in (SPEC, NAME, SOURCE, DAY, NOTE):
+            if column not in header:
+                header.append(column)
+                ws.cell(1, len(header), column).font = Font(bold=True)
+        at = {column: header.index(column) + 1 for column in header if column}
+        last = max((r for r in range(1, ws.max_row + 1)
+                    if any(ws.cell(r, at[c]).value not in (None, "") for c in (CUSTOMER, FACTORY))), default=1)
+        for offset, (customer, factory, spec, name, source, note) in enumerate(fresh, start=1):
+            for column, value in ((CUSTOMER, customer), (FACTORY, factory), (SPEC, spec or None), (NAME, name or None), (SOURCE, source),
+                                  (DAY, f"{now:%Y-%m-%d}"), (NOTE, note)):
+                cell = ws.cell(last + offset, at[column], value)
+                if column in (CUSTOMER, FACTORY, SPEC):
+                    cell.number_format = "@"
+            report["added"].append(customer)
+        for r in range(2, last + 1):
+            got = fills.get(item_code(_text(ws.cell(r, at[CUSTOMER]).value)))
+            if got is not None and not spec_key(_text(ws.cell(r, at[SPEC]).value)) and _text(ws.cell(r, at[FACTORY]).value):
+                ws.cell(r, at[SPEC], got[1]).number_format = "@"
+                if got[0] not in report["filled"]:
+                    report["filled"].append(got[0])
+        temp = path.with_name(f"~{path.name}.tmp")
+        try:
+            wb.save(temp)
+            os.replace(temp, path)
+        finally:
+            if temp.exists():
+                temp.unlink()
+    finally:
+        wb.close()
+    return report

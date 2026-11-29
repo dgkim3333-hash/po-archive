@@ -56,6 +56,7 @@ class Cidn:
     date: str
     lines: list[tuple[str, Decimal]]
     source: str = ""
+    mark: str = ""                 # 같은 서류의 사본을 가리는 표시(서류 번호나 날짜)
 
 
 @dataclass
