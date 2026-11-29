@@ -162,6 +162,7 @@ def test_unclear_things_are_listed_with_reasons_and_left_out(box):
     run(data, "scan", str(root))
     out = run(data, "apply", "ACME")
     assert read_ledger(data) == [] and "못 넣은 것 4건" in out, out
+    assert "읽지 못한 파일이 출하 서류라면" in out
     left = rows_csv(work_dir(data) / "못넣음.csv")
     assert {r["고객"] for r in left} == {"ACME"} and any("스캔이 흐려" in r["까닭"] for r in left)
     assert "PO-1" in run(data, "left") and "해당 없음" not in run(data, "left")
@@ -175,8 +176,11 @@ def test_ci_and_dn_that_disagree_stop_that_shipment(box):
     run(data, "scan", str(root))
     out = run(data, "apply", "ACME")
     assert "CI 와 DN 의 수량이 다릅니다" in out
-    assert "출하 수량이 실제보다 적게 적힌 것이 있을 수 있습니다" in out
-    assert [r.shipped for r in read_ledger(data)] == [D(0), D(0)]              # PO 는 넣되 그 출하는 세지 않는다
+    assert read_ledger(data) == []                 # 그 출하가 이 PO 의 것일 수 있어 출하 수량을 모른다 — PO 도 넣지 않는다
+    put(root, data, "ACME/cidn.pdf", [cidn_doc()])                          # 고객 CI 가 있으면 수량은 그것으로 센다
+    run(data, "scan", str(root))
+    out = run(data, "apply", "ACME")
+    assert [(r.shipped, r.factory) for r in read_ledger(data)] == [(D(10), ""), (D(4), "")], out
 
 
 def test_unread_files_stop_the_customer_until_they_are_read(box):

@@ -173,22 +173,25 @@ def build(files: list[tuple[str, dict]]) -> tuple[list[Po], list[Shipment], list
                 entry[1] = entry[1] or clean_spec(item.get("사양코드", ""))
                 if doc["종류"] == FCI:
                     entry[2].add(_price(item.get("단가"), style))
+        broken = ""
+        orders = list(dict.fromkeys(doc.get("공장주문번호", "").strip() for _, doc in group if doc.get("공장주문번호", "").strip()))
         if sums[FCI] and sums[FDN] and sums[FCI] != sums[FDN]:
+            broken = "공장 CI 와 DN 의 수량이 다름"
             problems.append(Problem(what, "공장 CI 와 DN 의 수량이 다릅니다(" + ", ".join(rel for rel, _ in group) + "). 잘못 읽었는지 서류를 다시 "
                                     "보세요. 이 출하는 넣지 않았습니다"))
-            continue
-        orders = list(dict.fromkeys(doc.get("공장주문번호", "").strip() for _, doc in group if doc.get("공장주문번호", "").strip()))
-        if len({squash(o) for o in orders}) > 1:
+        elif len({squash(o) for o in orders}) > 1:
+            broken = "공장 주문번호가 여럿"
             problems.append(Problem(what, f"같은 공장 번호의 서류에 공장 주문번호가 여럿입니다({', '.join(orders)}). 이 출하는 넣지 않았습니다"))
-            continue
+            orders = []
         qtys = sums[FDN] or sums[FCI]
 
         def first(key: str, kind: str) -> str:
             return next((doc.get(key, "").strip() for _, doc in group if doc["종류"] == kind and doc.get(key, "").strip()), "")
         lines = [ShipLine(info[key][0], qty, info[key][1], next(iter(info[key][2])) if len(info[key][2]) == 1 else None)
                  for key, qty in qtys.items()]
+        alt = [ShipLine(info[key][0], qty) for key, qty in sums[FCI].items()] if broken and sums[FDN] and sums[FCI] else None
         shipments.append(Shipment(number_text, orders[0] if orders else "", first("공장주문일", FCI) or first("공장주문일", FDN),
-                                  first("날짜", FDN) or first("날짜", FCI), lines))
+                                  first("날짜", FDN) or first("날짜", FCI), lines, broken, alt))
     return pos, shipments, cidns, problems
 
 

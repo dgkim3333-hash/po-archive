@@ -138,8 +138,42 @@ def test_item_codes_match_whatever_prefix_or_case_the_documents_use():
     assert out.lines[0].part == "PCT-0120A001" and out.lines[0].factory == "ACMEA-00000001"
 
 
-def test_two_factory_orders_on_one_po_keep_the_first_and_say_so():
+def test_two_factory_order_numbers_on_one_po_leave_it_out():
+    """PO 하나에 공장 주문은 하나다. 둘이 맞춰지면 다른 PO 의 출하가 섞였을 수 있다."""
     a = ship("DN-1", "ORD-1", lines=(("ACMEA-00000001", "10", "", ""),))
     b = ship("DN-2", "ORD-2", day="2026-04-01", lines=(("ACMEB-00000002", "4", "", ""),))
-    out = one(match([po()], [a, b], [cidn(lines=(("0120A001", "10"),)), cidn(day="2026-04-02", lines=(("0120A002", "4"),))]))
-    assert out.factory_order == "ORD-1" and any("ORD-2" in n for n in out.notes)
+    done, problems = match([po()], [a, b], [cidn(lines=(("0120A001", "10"),)), cidn(day="2026-04-02", lines=(("0120A002", "4"),))])
+    assert done == [] and any("공장 주문번호가 둘" in p.why for p in problems)
+
+
+def test_two_shipments_with_the_same_quantities_and_one_customer_cidn_are_not_guessed():
+    """PO-1 의 출하(고객 CI 없음)와 PO-2 의 출하가 수량이 같다. 고객 CI 는 PO-2 것 하나뿐 — 먼저 온 출하에 붙이면 틀린다."""
+    lines = (("0120A001", "5", ""),)
+    s1 = ship("DN-1", "ORD-1", day="2026-03-20", lines=(("ACMEA-00000001", "5", "", ""),))
+    s2 = ship("DN-2", "ORD-2", day="2026-03-25", lines=(("ACMEB-00000002", "5", "", ""),))
+    done, problems = match([po("PO-1", lines=lines), po("PO-2", day="2026-03-02", lines=(("0120A009", "5", ""),))], [s1, s2],
+                           [cidn("PO-2", day="2026-03-26", lines=(("0120A009", "5"),))])
+    assert done == [] and any("어느 것과 같은 출하인지" in p.why for p in problems)
+
+
+def test_customer_cidn_far_from_the_factory_date_is_another_shipment():
+    """공장 출하(3월)와 고객 CI(9월)는 수량이 같아도 같은 출하로 보지 않는다 — 더하면 두 번 셀 수 있어 그 PO 는 넣지 않는다."""
+    s = ship(lines=(("ACMEA-00000001", "5", "", ""),))
+    done, problems = match([po()], [s], [cidn(day="2026-09-21", lines=(("0120A001", "5"),))])
+    assert done == [] and any("같은 출하인지" in p.why for p in problems)
+
+
+def test_same_quantity_cidns_for_different_items_count_quantities_but_give_no_code():
+    lines = (("0120A001", "1", ""), ("0120A002", "1", ""))
+    s = ship(lines=(("ACMEA-00000001", "1", "", ""),))
+    out = one(match([po(lines=lines)], [s], [cidn(day="2026-03-21", lines=(("0120A001", "1"),)), cidn(day="2026-03-22", lines=(("0120A002", "1"),))]))
+    assert [(l.shipped, l.factory) for l in out.lines] == [(D(1), ""), (D(1), "")] and out.factory_order == "ORD-1"
+
+
+def test_factory_documents_that_disagree_block_the_po_unless_the_customer_cidn_explains_the_shipment():
+    broken = Shipment("DN-1", "ORD-1", "2026-03-05", "2026-03-20", [ShipLine("ACMEA-00000001", D(9))], "공장 CI 와 DN 의 수량이 다름",
+                      [ShipLine("ACMEA-00000001", D(10))])
+    done, problems = match([po()], [broken], [])
+    assert done == [] and any("확정할 수 없습니다" in p.why for p in problems)
+    out = one(match([po()], [broken], [cidn(lines=(("0120A001", "10"),))]))     # 고객 CI 가 수량을 말해 준다. 공장 코드는 넣지 않는다
+    assert [(l.shipped, l.factory) for l in out.lines] == [(D(10), ""), (D(0), "")]

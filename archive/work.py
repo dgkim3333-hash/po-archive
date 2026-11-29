@@ -206,8 +206,9 @@ def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
     if problems:
         lines.append(f"못 넣은 것 {len(problems)}건:")
         lines.extend(f"  {p.what} — {p.why}" for p in problems)
-        if any(p.what.startswith(("공장 번호", "파일", "고객 CI")) for p in problems):
-            lines.append("  ※ 못 넣은 출하 서류가 있어, 이 고객의 PO 가운데 출하 수량이 실제보다 적게 적힌 것이 있을 수 있습니다")
+        if any(p.what.startswith("파일") for p in problems):
+            lines.append("  ※ 읽지 못한 파일이 출하 서류라면, 이 고객의 PO 가운데 출하 수량이 실제보다 적게 적힌 것이 있을 수 있습니다. "
+                         "그 파일이 무엇인지 사람이 한 번 봐 주세요")
     return lines
 
 
