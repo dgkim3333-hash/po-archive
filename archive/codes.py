@@ -111,11 +111,24 @@ def add_codes(path: Path, entries: list[tuple[str, str, str, str, str, str]], no
                 ws.cell(1, len(header), column).font = Font(bold=True)
         at = {column: header.index(column) + 1 for column in header if column}
         last = max((r for r in range(1, ws.max_row + 1)
-                    if any(ws.cell(r, at[c]).value not in (None, "") for c in (CUSTOMER, FACTORY))), default=1)
-        for offset, (customer, factory, spec, name, source, note) in enumerate(fresh, start=1):
+                    if any(ws.cell(r, col).value not in (None, "") for col in range(1, ws.max_column + 1))), default=1)
+        blank = {}                                     # 고객 품목코드만 있고 공장 코드가 빈 줄: 그 줄을 채운다(줄을 또 만들지 않는다)
+        for r in range(2, last + 1):
+            customer_cell = _text(ws.cell(r, at[CUSTOMER]).value)
+            if customer_cell and not _text(ws.cell(r, at[FACTORY]).value):
+                blank.setdefault(item_code(customer_cell), r)
+        offset = 0
+        for customer, factory, spec, name, source, note in fresh:
+            row_no = blank.pop(item_code(customer), None)
+            fill_only = row_no is not None
+            if row_no is None:
+                offset += 1
+                row_no = last + offset
             for column, value in ((CUSTOMER, customer), (FACTORY, factory), (SPEC, spec or None), (NAME, name or None), (SOURCE, source),
                                   (DAY, f"{now:%Y-%m-%d}"), (NOTE, note)):
-                cell = ws.cell(last + offset, at[column], value)
+                if fill_only and (column == CUSTOMER or _text(ws.cell(row_no, at[column]).value)):
+                    continue                           # 있는 글은 그대로 둔다
+                cell = ws.cell(row_no, at[column], value)
                 if column in (CUSTOMER, FACTORY, SPEC):
                     cell.number_format = "@"
             report["added"].append(customer)

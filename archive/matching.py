@@ -19,6 +19,7 @@ HOW_PRICE = "단가 순서"
 DAYS_BEFORE, DAYS_AFTER = 7, 60
 # 단가 순서로 짝지으려면 이웃한 단가가 이 배수 넘게 차이 나야 한다(고객 단가 = 공장 단가 × 환율 × 마크업이라, 비슷한 단가는 순서가 뒤집힐 수 있다)
 RATIO = Decimal("1.5")
+BIG = 2500                                                   # 품목 수 × 줄 수가 이보다 크면 줄 가리기를 하지 않는다
 
 
 @dataclass
@@ -65,6 +66,7 @@ class Cidn:
     lines: list[tuple[str, Decimal]]
     source: str = ""
     mark: str = ""                 # 같은 서류의 사본을 가리는 표시(서류 번호나 날짜)
+    doubt: str = ""                # 사본인지 다른 출하인지 알 수 없는 까닭. 비면 의심 없음
 
 
 @dataclass
@@ -95,6 +97,7 @@ class OutPo:
 class Problem:
     what: str
     why: str
+    po: str = ""                   # 넣지 못한 PO 면 그 PO번호
 
 
 def _assign(n_items: int, n_slots: int, ok, forced: "dict[int, int] | None" = None) -> "dict[int, int] | None":
@@ -134,6 +137,8 @@ def pair(items: list[tuple[Decimal, "Decimal | None"]], slots: list[tuple[Decima
         return items[i][0] == slots[s][0] if whole else items[i][0] <= slots[s][0]
 
     n, m = len(items), len(slots)
+    if n * m > BIG:
+        return None                                        # 품목이 아주 많은 PO: 오래 걸리므로 가리지 않는다(못 넣음으로 남는다)
     if _assign(n, m, ok) is None:
         return None
     feasible = {i: [s for s in range(m) if ok(i, s) and _assign(n, m, ok, {i: s}) is not None] for i in range(n)}
@@ -246,14 +251,21 @@ def match(pos: list[Po], shipments: list[Shipment], cidns: list[Cidn]) -> tuple[
     seen: set[tuple] = set()
     mine: dict[str, list[Cidn]] = {}                   # PO 열쇠 → 아직 공장 출하와 이어지지 않은 고객 CI/DN
     for c in cidns:
-        sig = (po_key(c.po_no), c.date[:10], tuple(sorted((item_code(p), q) for p, q in c.lines)))
+        sig = (po_key(c.po_no), c.mark or c.date[:10], tuple(sorted((item_code(p), q) for p, q in c.lines)))
         if sig in seen:
-            continue                                   # 같은 서류의 사본(CI 와 DN 이 따로 저장된 것 등)
+            continue                                   # 같은 서류의 사본(서류 번호 · 날짜가 같다)
         seen.add(sig)
         key = po_key(c.po_no)
         if key not in out:
-            if key not in by_key:
-                problems.append(Problem(f"고객 CI · DN {c.source}", f"PO {c.po_no} 의 고객 PO 가 이 고객 폴더에 없습니다. 넣지 않았습니다"))
+            problems.append(Problem(f"고객 CI · DN {c.source}", f"PO {c.po_no} 의 고객 PO 가 이 고객 폴더에 없습니다. 넣지 않았습니다"))
+            for other, one in out.items():             # PO번호를 잘못 읽었을 수 있다: 품목 · 수량이 들어가는 PO 는 출하 수량을 모른다
+                have = {item_code(l.part): l.ordered for l in one.lines}
+                if all(item_code(p) in have and q <= have[item_code(p)] for p, q in c.lines):
+                    block(other, f"고객 CI · DN {c.source} 의 PO번호({c.po_no})가 이 PO 를 다르게 적었거나 잘못 읽은 것일 수 있어 출하 수량을 "
+                          "확정할 수 없습니다")
+            continue
+        if c.doubt:
+            block(key, c.doubt)
             continue
         parts = {item_code(l.part): i for i, l in enumerate(out[key].lines)}
         stray = [p for p, _ in c.lines if item_code(p) not in parts]
@@ -314,13 +326,7 @@ def match(pos: list[Po], shipments: list[Shipment], cidns: list[Cidn]) -> tuple[
                 if sorted(q for _, q in c.lines) in sigs and key not in blocked and _after(s.order_date, out[key].date)
                 and _near(c.date, s.date)]
 
-    open_ships = []
-    for s in todo:
-        if not s.broken:
-            open_ships.append(s)
-        elif not cand(s):
-            waiting.append(s)                          # 고객 CI/DN 으로도 설명되지 않는 쓸 수 없는 출하
-        # 설명되는 쓸 수 없는 출하: 수량은 고객 CI/DN 이 센다(공장 코드는 넣지 않는다)
+    open_ships = list(todo)                            # 쓸 수 없는 출하(broken)도 함께 겨룬다 — 이어지면 수량만 고객 CI/DN 으로 센다
 
     moved = True
     while moved:                                       # ① 고객 CI/DN 과 수량들이 꼭 같은 출하. 겹치지 않는 것부터 잇는다
@@ -352,7 +358,11 @@ def match(pos: list[Po], shipments: list[Shipment], cidns: list[Cidn]) -> tuple[
                 group = [s] + rivals
                 if len(group) > len(same) or any(c not in same for t in rivals for _, c in cand(t)):
                     continue
-            if len({lines_of(c) for c in same}) > 1:
+            if s.broken:
+                c = sorted(same, key=lambda c: c.date)[0]
+                mine[key].remove(c)
+                apply_cidn(key, c, None)               # 수량은 고객 CI/DN 이 말해 준다. 공장 코드 · 공장 주문번호는 넣지 않는다
+            elif len({lines_of(c) for c in same}) > 1:
                 # 수량은 같은데 품목이 다른 고객 CI/DN 이 여럿: 수량은 고객 CI/DN 이 세고 공장 코드는 넣지 않는다
                 note_order(key, s)
                 out[key].notes.append(f"공장 번호 {s.number}: 수량이 같은 고객 CI · DN 이 여럿이라 어느 품목인지 가릴 수 없어 공장 품목코드는 넣지 않았습니다")
@@ -458,7 +468,7 @@ def match(pos: list[Po], shipments: list[Shipment], cidns: list[Cidn]) -> tuple[
         candidates = [known] if known is not None else could(s)   # ⓪ 같은 공장 주문번호의 PO, 아니면 ② 들어갈 수 있는 PO
         names = ", ".join(out[k].po_no for k in candidates)
         if s.broken:
-            for k in candidates:
+            for k in dict.fromkeys(torn.get(id(s), []) + candidates):
                 block(k, f"{what}({s.broken})가 이 PO 의 출하일 수 있어 출하 수량을 확정할 수 없습니다")
             continue
         if id(s) in torn:
@@ -498,6 +508,6 @@ def match(pos: list[Po], shipments: list[Shipment], cidns: list[Cidn]) -> tuple[
                 apply_cidn(key, c, None)
 
     for key, why in blocked.items():
-        problems.append(Problem(f"PO {out[key].po_no}", why + ". 이 PO 는 넣지 않았습니다"))
+        problems.append(Problem(f"PO {out[key].po_no}", why + ". 이 PO 는 넣지 않았습니다", out[key].po_no))
     done = [one for key, one in out.items() if key not in blocked]
     return done, problems

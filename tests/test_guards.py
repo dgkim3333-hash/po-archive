@@ -182,7 +182,7 @@ def test_files_open_in_excel_stop_everything_before_anything_is_written(box):
     with open(data / CODE_FILE, "r+b"):                                            # 엑셀이 쥐고 있는 것처럼
         out = run(data, "apply", "ACME")
         assert code(data, "apply", "ACME") == 1
-    assert out.startswith("멈춤:") and "엑셀에 열려 있습니다" in out
+    assert out.startswith("멈춤:") and "열려 있습니다" in out and "공장코드.xlsx" in out
     assert not ledger_path(data).exists() and (data / CODE_FILE).read_bytes() == before
 
 
@@ -229,7 +229,7 @@ def test_ledger_with_a_changed_header_stops_instead_of_being_rewritten(box):
 def test_scan_refuses_the_work_folder_as_the_archive(box):
     root, data = box
     (work_dir(data) / "읽음").mkdir(parents=True)
-    assert "보관 폴더가 작업 폴더 안" in run(data, "scan", str(work_dir(data)))
+    assert "자료 폴더" in run(data, "scan", str(work_dir(data)))
     assert "찾을 수 없습니다" in run(data, "scan", str(root / "없는 폴더"))
 
 

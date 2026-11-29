@@ -77,8 +77,10 @@ def scan(data: Path, root: Path) -> list[dict]:
     root = Path(root)
     if not root.is_dir():
         raise StoreError(f"보관 폴더 '{root}' 를 찾을 수 없습니다")
-    if work_dir(data).resolve() == root.resolve() or work_dir(data).resolve() in root.resolve().parents:
-        raise StoreError("보관 폴더가 작업 폴더 안에 있습니다. 고객 서류가 보관된 폴더를 알려 주세요")
+    here, home = root.resolve(), Path(data).resolve()
+    if here == home or home in here.parents or here in home.parents:
+        raise StoreError(f"'{root}' 는 자료 폴더({data})이거나 그 안 · 그것을 감싸는 폴더입니다. 고객 이름 폴더들이 들어 있는, 서류가 보관된 "
+                         "폴더를 알려 주세요")
     rows: list[dict] = []
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.name.startswith("~$") or path.name.casefold() in SKIP_NAMES:
