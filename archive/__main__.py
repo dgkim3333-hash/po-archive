@@ -20,7 +20,7 @@ from archive.codes import CodeError
 from archive.keys import NumberError
 from archive.ledger import LedgerError
 from archive.store import LIST_FILE, StoreError, archive_root, customers, listed, read_csv, read_path, scan, work_dir
-from archive.work import LEFT_FILE, apply_customer, customer_files, partial_lines
+from archive.work import DIFFERENT, DONE_FILE, LEFT_FILE, apply_customer, customer_files, partial_lines
 
 DEFAULT_DATA = r"C:\PO작업실"
 BATCH = 15
@@ -48,6 +48,18 @@ def _show(path: Path) -> list[str]:
     return lines
 
 
+class Wrong(Exception):
+    """검사에서 고쳐야 할 곳이 나왔다. 출력은 그대로 보이고 끝난 값만 1."""
+
+
+def _applied(data: Path, name: str, total: int) -> str:
+    row = next((r for r in read_csv(work_dir(data) / DONE_FILE) if r.get("고객") == name), None)
+    if row is None:
+        return "아직 넣지 않음"
+    more = "" if str(row.get("파일 수")) == str(total) else " (그 뒤 파일 수가 달라졌습니다 — 다시 넣으세요)"
+    return f"넣음 {row['일시']}{more}"
+
+
 def _run(args, now: datetime) -> list[str]:
     data = Path(args.data)
     if args.command == "scan":
@@ -67,9 +79,10 @@ def _run(args, now: datetime) -> list[str]:
             ready, unread, bad, unreadable = customer_files(data, name)
             total = len(listed(data, name))
             skipped = total - len(ready) - len(unread) - len(bad) - len(unreadable)
-            out.append(f"{name}: 파일 {total}개 · 읽음 {len(ready)} · 아직 {len(unread)} · 고쳐야 함 {len(bad)} · 읽지 못함 {len(unreadable)} · 해당 없음 {skipped}")
+            out.append(f"{name}: 파일 {total}개 · 읽음 {len(ready)} · 아직 {len(unread)} · 고쳐야 함 {len(bad)} · 읽지 못함 {len(unreadable)} · "
+                       f"해당 없음 {skipped} · {_applied(data, name, total)}")
         left = read_csv(work_dir(data) / LEFT_FILE)
-        return out + [f"못 넣은 것 {len(left)}건(left 로 봅니다)"]
+        return out + [f"못 넣은 것 {sum(1 for r in left if r['무엇'] != DIFFERENT)}건 · 표와 다름 {sum(1 for r in left if r['무엇'] == DIFFERENT)}건(left 로 봅니다)"]
     if args.command == "next":
         root = archive_root(data)
         names = [args.customer] if args.customer else customers(data)
@@ -80,7 +93,10 @@ def _run(args, now: datetime) -> list[str]:
                          "쓸파일": str(read_path(data, r["지문"]))} for r in unread[:BATCH]]
                 return [json.dumps(todo, ensure_ascii=False, indent=1),
                         f"읽을 파일 {len(todo)}개(고객 {name} · 이 고객에 남은 파일 {len(unread)}개). 다 읽으면 check 로 검사한 뒤 next 를 다시 하세요"]
-        return ["[]", "읽을 파일 0개 — 모두 읽었습니다. 이제 넣을 수 있습니다(apply)"]
+        waiting = [name for name in names if listed(data, name) and not _applied(data, name, len(listed(data, name))).startswith("넣음")]
+        if waiting:
+            return ["[]", f"읽을 파일 0개 — 모두 읽었습니다. 아직 넣지 않은 고객: {', '.join(waiting)} (apply \"<고객>\")"]
+        return ["[]", "읽을 파일 0개 — 모두 읽고 모두 넣었습니다"]
     if args.command == "show":
         return _show(Path(args.path))
     if args.command == "check":
@@ -91,7 +107,9 @@ def _run(args, now: datetime) -> list[str]:
                 wrong += 1
                 out.append(f"{Path(text).name}: 고쳐야 할 곳 {len(errors)}개")
                 out.extend(f"  - {e}" for e in errors)
-        return out + [f"고쳐야 할 파일 {wrong}개" if wrong else f"모두 정상({len(args.paths)}개)"]
+        if wrong:
+            raise Wrong(out + [f"고쳐야 할 파일 {wrong}개"])
+        return out + [f"모두 정상({len(args.paths)}개)"]
     if args.command == "apply":
         names = customers(data) if args.all else [args.customer]
         if not args.all and not args.customer:
@@ -105,7 +123,12 @@ def _run(args, now: datetime) -> list[str]:
         return out
     if args.command == "left":
         rows = [r for r in read_csv(work_dir(data) / LEFT_FILE) if not args.customer or r["고객"] == args.customer]
-        return [f"못 넣은 것 {len(rows)}건"] + [f"  [{r['고객']}] {r['무엇']} — {r['까닭']}" for r in rows]
+        left, differ = [r for r in rows if r["무엇"] != DIFFERENT], [r for r in rows if r["무엇"] == DIFFERENT]
+        out = [f"못 넣은 것 {len(left)}건"] + [f"  [{r['고객']}] {r['무엇']} — {r['까닭']}" for r in left]
+        if differ:
+            out.append(f"표와 다름 {len(differ)}건(넣은 것입니다 — 공장코드 파일은 그대로, PO누적의 그 PO 줄에는 서류의 코드):")
+            out.extend(f"  [{r['고객']}] {r['까닭']}" for r in differ)
+        return out
     if args.command == "partial":
         return partial_lines(data)
     return [__doc__]
@@ -130,6 +153,9 @@ def main(argv: "list[str] | None" = None, now: "datetime | None" = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
         lines = _run(args, now or datetime.now())
+    except Wrong as e:
+        print("\n".join(e.args[0]))
+        return 1
     except (StoreError, LedgerError, CodeError, NumberError) as e:
         print(f"멈춤: {e}")
         return 1

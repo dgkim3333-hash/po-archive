@@ -18,6 +18,11 @@ def run(data: Path, *args: str, now: datetime = NOW) -> str:
     return out.getvalue()
 
 
+def code(data: Path, *args: str) -> int:
+    with redirect_stdout(io.StringIO()):
+        return main(["--data", str(data), *args], now=NOW)
+
+
 def put(root: Path, data: Path, rel: str, docs: "list[dict] | None" = None, state: str = "읽음", why: str = "") -> Path:
     """보관 폴더에 가짜 파일 하나를 두고, 읽은 내용 파일도 쓴다(docs 가 None 이면 읽은 내용 파일은 쓰지 않는다)."""
     path = root / rel

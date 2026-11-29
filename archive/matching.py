@@ -189,15 +189,14 @@ def match(pos: list[Po], shipments: list[Shipment], cidns: list[Cidn]) -> tuple[
     price: dict[str, dict[int, "Decimal | None"]] = {}
     for key, group in by_key.items():
         first = group[0]
+        # 넣지 못하는 PO 도 표에는 올려 둔다 — 출하가 그 PO 의 것일 수 있어, 다른 PO 에 잘못 붙이지 않으려면 후보로 세어야 한다
         if any(not _same_po(first, other) for other in group[1:]):
-            problems.append(Problem(f"PO {first.po_no}", "같은 PO번호의 고객 PO 가 여러 개인데 내용이 다릅니다("
-                                    + ", ".join(p.source for p in group) + "). 어느 것이 맞는지 알 수 없어 넣지 않았습니다"))
-            continue
+            block(key, "같은 PO번호의 고객 PO 가 여러 개인데 내용이 다릅니다(" + ", ".join(p.source for p in group)
+                  + "). 어느 것이 맞는지 알 수 없습니다")
         codes = [item_code(l.part) for l in first.lines]
         twice = sorted({l.part for l in first.lines if codes.count(item_code(l.part)) > 1})
         if twice:
-            problems.append(Problem(f"PO {first.po_no}", f"같은 품목({', '.join(twice)})이 두 줄 있어 출하 수량을 줄별로 나눌 수 없습니다. 넣지 않았습니다"))
-            continue
+            block(key, f"같은 품목({', '.join(twice)})이 두 줄 있어 출하 수량을 줄별로 나눌 수 없습니다")
         out[key] = OutPo(first.po_no, first.date, first.customer, [OutLine(l.line, l.part, l.name, l.qty) for l in first.lines])
         price[key] = {l.line: l.price for l in first.lines}
 

@@ -10,7 +10,7 @@ import pytest
 from archive.codes import CODE_COLUMNS, CODE_FILE, load_codes
 from archive.ledger import COLUMNS, DONE, OPEN, ledger_path, read_ledger
 from archive.store import fingerprint, read_path, work_dir
-from tests.helpers import NOW, cidn_doc, complete_order, factory_doc, po_doc, put, run
+from tests.helpers import NOW, cidn_doc, code, complete_order, factory_doc, po_doc, put, run
 
 D = Decimal
 
@@ -44,6 +44,7 @@ def test_scan_lists_customers_and_changes_nothing(box):
     assert not (data / CODE_FILE).exists() and not ledger_path(data).exists()
     listed = rows_csv(work_dir(data) / "목록.csv")
     assert len(listed) == 4 and {r["고객"] for r in listed} == {"ACME"} and all(len(r["지문"]) == 16 for r in listed)
+    assert (work_dir(data) / "읽음").is_dir()                                # 읽은 내용 파일을 쓸 폴더는 조사 때 만들어 둔다
 
 
 def test_next_tells_what_to_read_and_where_to_write(box):
@@ -55,6 +56,7 @@ def test_next_tells_what_to_read_and_where_to_write(box):
     assert [t["파일"] for t in todo] == ["ACME/PO-1001/PO.pdf"]
     assert todo[0]["읽을파일"].endswith("PO.pdf") and todo[0]["쓸파일"] == str(read_path(data, todo[0]["지문"]))
     assert "읽을 파일 1개" in run(data, "next") and "ACME" in run(data, "status")
+    assert "아직 넣지 않음" in run(data, "status")
 
 
 def test_complete_order_fills_both_files(box):
@@ -63,6 +65,9 @@ def test_complete_order_fills_both_files(box):
     run(data, "scan", str(root))
     out = run(data, "apply", "ACME")
     assert "PO누적: PO 1건(2줄)을 넣었습니다" in out and "공장코드: 2개를 넣었습니다" in out, out
+    assert "PO누적.xlsx 를 새로 만들었습니다" in out and "공장코드.xlsx 를 새로 만들었습니다" in out
+    assert "넣음 2026-11-29 10:00" in run(data, "status")
+    assert "모두 넣었습니다" in run(data, "next")
     rows = read_ledger(data)
     assert [(r.po_no, r.customer, r.po_date, r.line, r.part, r.factory, r.spec, r.ordered, r.shipped, r.left, r.factory_order, r.last_ship, r.status)
             for r in rows] == [
@@ -147,7 +152,9 @@ def test_code_already_in_the_table_is_not_overwritten_and_the_ledger_gets_the_re
     out = run(data, "apply", "ACME")
     assert load_codes(data / CODE_FILE)["0120a001"][1] == "ACMEOLD-00000007"
     assert read_ledger(data)[0].factory == "ACMEA-00000001"
-    assert "표와 다름" in out and "ACMEOLD-00000007" in out
+    assert "표와 다름 1건" in out and "ACMEOLD-00000007" in out and "못 넣은 것" not in out      # 넣은 것이다(못 넣은 것이 아님)
+    assert "PO누적의 그 PO 줄에는 서류의 코드를 적었습니다" in out
+    assert "표와 다름 1건" in run(data, "left") and "못 넣은 것 0건" in run(data, "left")
     left = rows_csv(work_dir(data) / "못넣음.csv")
     assert any(r["무엇"] == "표와 다름" and "0120A001" in r["까닭"] for r in left)
 
@@ -199,6 +206,7 @@ def test_check_catches_a_badly_written_reading(box):
     run(data, "scan", str(root))
     out = run(data, "check", str(read_path(data, fingerprint(path))), str(read_path(data, fingerprint(bad))))
     assert "발주일" in out and "YYYY-MM-DD" in out and "1,5,0" in out and "고쳐야 할 파일 2개" in out
+    assert code(data, "check", str(read_path(data, fingerprint(path)))) == 1 and code(data, "status") == 0
     assert "고쳐야" in run(data, "apply", "ACME") and not ledger_path(data).exists()
 
 
@@ -233,4 +241,5 @@ def test_all_goes_through_every_customer_that_is_ready(box):
     run(data, "scan", str(root))
     out = run(data, "apply", "--all")
     assert "ACME" in out and "BETA" in out and "GAMMA: 아직 읽지 않은 파일이 1개" in out
+    assert "아직 넣지 않은 고객" not in run(data, "next")                         # 읽을 것이 남았으면 읽을 파일부터 알려 준다
     assert {r.po_no for r in read_ledger(data)} == {"PO-1001", "PO-9"}

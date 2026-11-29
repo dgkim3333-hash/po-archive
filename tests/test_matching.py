@@ -177,3 +177,18 @@ def test_factory_documents_that_disagree_block_the_po_unless_the_customer_cidn_e
     assert done == [] and any("확정할 수 없습니다" in p.why for p in problems)
     out = one(match([po()], [broken], [cidn(lines=(("0120A001", "10"),))]))     # 고객 CI 가 수량을 말해 준다. 공장 코드는 넣지 않는다
     assert [(l.shipped, l.factory) for l in out.lines] == [(D(10), ""), (D(0), "")]
+
+
+def test_shipment_that_cannot_be_placed_on_a_line_leaves_its_po_out_instead_of_counting_nothing():
+    """수량이 같은 두 줄 가운데 일부만 왔다: 어느 줄인지 모른다. 그 PO 를 「출하 0」으로 넣으면 틀린다."""
+    lines = (("0120A001", "4", ""), ("0120A002", "4", ""))
+    done, problems = match([po(lines=lines)], [ship(lines=(("ACMEA-00000001", "2", "", ""),))], [])
+    assert done == [] and any("어느 줄인지" in p.why for p in problems)
+
+
+def test_a_blocked_po_still_counts_as_a_place_the_shipment_could_belong_to():
+    """PO-1 은 넣지 못하게 됐지만 그 출하가 PO-1 의 것일 수 있다 — PO-2 에 붙이지 않는다."""
+    twice = po("PO-1", lines=(("0120A001", "5", ""), ("0120A001", "5", "")))          # 같은 품목 두 줄이라 넣지 못하는 PO
+    other = po("PO-2", day="2026-03-02", lines=(("0120A007", "5", ""),))
+    done, problems = match([twice, other], [ship(lines=(("ACMEA-00000001", "5", "", ""),))], [])
+    assert done == [] and any("PO-2" in p.what and "후보 PO 가 여럿" in p.why for p in problems)

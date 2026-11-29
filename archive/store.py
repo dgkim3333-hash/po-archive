@@ -87,7 +87,7 @@ def scan(data: Path, root: Path) -> list[dict]:
         customer = rel.parts[0] if len(rel.parts) > 1 else TOP
         rows.append({"고객": customer, "경로": rel.as_posix(), "종류": path.suffix.casefold().lstrip(".") or "(없음)",
                      "크기": path.stat().st_size, "지문": fingerprint(path)})
-    work_dir(data).mkdir(parents=True, exist_ok=True)
+    (work_dir(data) / "읽음").mkdir(parents=True, exist_ok=True)
     (work_dir(data) / "설정.json").write_text(json.dumps({"보관폴더": str(root)}, ensure_ascii=False), encoding="utf-8")
     write_csv(work_dir(data) / LIST_FILE, LIST_COLUMNS, rows)
     return rows

@@ -16,6 +16,7 @@ from archive.store import (StoreError, backup_copy, is_locked, listed, read_csv,
 
 LOG_FILE, LOG_COLUMNS = "기록.csv", ["일시", "고객", "PO번호", "줄", "고객 품목코드", "공장 품목코드", "주문 수량", "출하 수량", "공장 주문번호", "한 일"]
 LEFT_FILE, LEFT_COLUMNS = "못넣음.csv", ["고객", "무엇", "까닭", "일시"]
+DONE_FILE, DONE_COLUMNS = "넣음.csv", ["고객", "일시", "파일 수"]
 NEW, CHANGED, FILLED = "새 줄", "새 서류대로 고침", "빈 칸 채움"
 DIFFERENT = "표와 다름"
 
@@ -157,9 +158,12 @@ def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
             filled.append((out, cells))
             if cells:
                 record(out, FILLED)
+    made: list[str] = []
     if [vars(r) for r in rows] != [vars(r) for r in before]:
         path = ledger_path(data)
         path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            made.append(FILE)
         if path.exists():
             backup_copy(path, work_dir(data) / "백업", now)
         write_ledger(path, rows)
@@ -174,9 +178,14 @@ def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
             unique.append(entry)
         elif squash(first[1]) != squash(entry[1]):
             problems.append(Problem(DIFFERENT, f"{entry[0]}: 표 {first[1]} · 서류 {entry[1]}({entry[4]})"))
+    if unique and not (data / CODE_FILE).exists():
+        made.append(CODE_FILE)
     report = add_codes(data / CODE_FILE, unique, now, work_dir(data) / "백업") if unique else {"added": [], "filled": [], "different": []}
     problems.extend(Problem(DIFFERENT, text) for text in report["different"])
     del table_before
+    done_rows = [r for r in read_csv(work_dir(data) / DONE_FILE) if r.get("고객") != customer]
+    write_csv(work_dir(data) / DONE_FILE, DONE_COLUMNS,
+              done_rows + [{"고객": customer, "일시": f"{now:%Y-%m-%d %H:%M}", "파일 수": len(listed(data, customer))}])
 
     if records:
         write_csv(work_dir(data) / LOG_FILE, LOG_COLUMNS, log + records)
@@ -185,6 +194,7 @@ def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
               keep + [{"고객": customer, "무엇": p.what, "까닭": p.why, "일시": stamp} for p in problems])
 
     lines = [f"[{customer}] 고객 PO {len(pos)}건 · 공장 출하 {len(shipments)}건 · 고객 CI/DN {len(cidns)}건을 읽었습니다"]
+    lines.extend(f"{name} 를 새로 만들었습니다(전에는 없던 파일)" for name in made)
     if added:
         lines.append(f"PO누적: PO {len(added)}건({sum(len(o.lines) for o in added)}줄)을 넣었습니다 — {', '.join(o.po_no for o in added)}")
     if changed:
@@ -203,6 +213,12 @@ def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
     if partial:
         lines.append(f"일부만 선적한 PO {len(partial)}건: {', '.join(o.po_no for o in partial)} — 나머지 공장 서류가 오면 「공장 CI 왔어」를 하기 "
                      "전에 대표에게 알려 주세요(지금 프로그램은 예전 출하분을 모릅니다)")
+    differ = [p for p in problems if p.what == DIFFERENT]
+    problems = [p for p in problems if p.what != DIFFERENT]
+    if differ:
+        lines.append(f"표와 다름 {len(differ)}건(같은 고객 품목인데 공장 품목코드가 공장코드 파일과 다릅니다. 공장코드 파일은 그대로 두었고, "
+                     "PO누적의 그 PO 줄에는 서류의 코드를 적었습니다):")
+        lines.extend(f"  {p.why}" for p in differ)
     if problems:
         lines.append(f"못 넣은 것 {len(problems)}건:")
         lines.extend(f"  {p.what} — {p.why}" for p in problems)
