@@ -17,6 +17,8 @@ HOW_PRICE = "단가 순서"
 # 고객 CI/DN 의 날짜가 공장 출하 날짜보다 이만큼 앞이거나 이만큼 뒤면 같은 출하로 보지 않는다(둘 다 날짜가 있을 때).
 # 좁게 잡으면 덜 넣고(못 넣음으로 남는다), 넓게 잡으면 다른 출하를 같은 것으로 볼 수 있다 — 실제 서류를 보고 고칠 값이다
 DAYS_BEFORE, DAYS_AFTER = 7, 60
+# 단가 순서로 짝지으려면 이웃한 단가가 이 배수 넘게 차이 나야 한다(고객 단가 = 공장 단가 × 환율 × 마크업이라, 비슷한 단가는 순서가 뒤집힐 수 있다)
+RATIO = Decimal("1.5")
 
 
 @dataclass
@@ -141,19 +143,29 @@ def pair(items: list[tuple[Decimal, "Decimal | None"]], slots: list[tuple[Decima
         return out
     used = {s for s, _ in out.values()}
     spare = sorted({s for i in loose for s in feasible[i]} - used)
-    if len(spare) != len(loose) or any(items[i][0] != slots[s][0] for i in loose for s in spare):
-        return None                                        # 일부만 왔거나 칸이 남는다 — 어느 칸에서 빠질지 모른다
+    if len(spare) != len(loose):
+        return None                                        # 칸이 남는다 — 어느 칸에서 빠질지 모른다
     mine, theirs = [items[i][1] for i in loose], [slots[s][1] for s in spare]
-    priced = (all(p is not None for p in mine + theirs) and len(set(mine)) == len(mine) and len(set(theirs)) == len(theirs))
-    if priced:
+    if _clear(mine) and _clear(theirs):                    # 단가 차이가 뚜렷하면 비싼 것끼리 · 싼 것끼리
         a = sorted(loose, key=lambda i: items[i][1], reverse=True)
         b = sorted(spare, key=lambda s: slots[s][1], reverse=True)
-        for i, s in zip(a, b):
-            out[i] = (s, HOW_PRICE)
-    else:
-        for i, s in zip(loose, spare):
-            out[i] = (s, "")
+        if all(ok(i, s) for i, s in zip(a, b)):
+            for i, s in zip(a, b):
+                out[i] = (s, HOW_PRICE)
+            return out
+    if any(items[i][0] != slots[s][0] for i in loose for s in spare):
+        return None                                        # 일부만 왔는데 단가로도 못 가린다 — 어느 칸에서 빠질지 모른다
+    for i, s in zip(loose, spare):
+        out[i] = (s, "")
     return out
+
+
+def _clear(prices: list) -> bool:
+    """단가들이 모두 있고, 크기 순으로 놓았을 때 이웃끼리 RATIO 배 넘게 차이 나는가(마크업이 품목마다 달라도 순서가 뒤집히지 않을 만큼)."""
+    if any(p is None or p <= 0 for p in prices):
+        return False
+    ordered = sorted(prices, reverse=True)
+    return all(high >= low * RATIO for high, low in zip(ordered, ordered[1:]))
 
 
 def _same_po(a: Po, b: Po) -> bool:
@@ -410,7 +422,34 @@ def match(pos: list[Po], shipments: list[Shipment], cidns: list[Cidn]) -> tuple[
                     break
         return keys
 
-    pending = list(waiting)
+    # 같은 공장 주문번호의 출하는 한 묶음으로 본다(한 주문을 품목별로 나눠 출하하면 하나씩은 어느 줄인지 모른다 — 실제 서류의 모양)
+    together: dict[str, list[Shipment]] = {}
+    pending: list[Shipment] = []
+    for s in waiting:
+        if s.broken or id(s) in torn or not s.order:
+            pending.append(s)
+        else:
+            together.setdefault(squash(s.order), []).append(s)
+    for group in together.values():
+        if len(group) == 1:
+            pending.append(group[0])
+            continue
+        merged: dict[str, ShipLine] = {}
+        for s in group:
+            for l in s.lines:
+                have = merged.get(squash(l.code))
+                if have is None:
+                    merged[squash(l.code)] = ShipLine(l.code, l.qty, l.spec, l.price)
+                else:
+                    have.qty = exact(lambda have=have, l=l: have.qty + l.qty)
+                    have.spec = have.spec or l.spec
+                    if have.price != l.price:
+                        have.price = None
+        days = [s.date for s in group if s.date]
+        firsts = [s.order_date for s in group if s.order_date]
+        pending.append(Shipment(" · ".join(s.number for s in group), group[0].order, min(firsts) if firsts else "",
+                                max(days) if days else "", list(merged.values())))
+    pending.sort(key=lambda s: (s.date or s.order_date or "", s.number))
     while pending:
         s = next((x for x in pending if x.order and squash(x.order) in orders), pending[0])   # 공장 주문번호로 정해지는 것부터
         pending.remove(s)
