@@ -18,7 +18,7 @@ from archive.ledger import DONE, FILE, OPEN, Row, ledger_path, read_ledger, writ
 from archive.matching import OutPo, Problem, match
 from archive.store import TOP, StoreError, backup_copy, is_locked, listed, read_csv, read_path, work_dir, write_csv
 
-LOG_FILE, LOG_COLUMNS = "기록.csv", ["일시", "고객", "PO번호", "줄", "고객 품목코드", "공장 품목코드", "주문 수량", "출하 수량", "공장 주문번호", "한 일"]
+LOG_FILE, LOG_COLUMNS = "기록.csv", ["일시", "고객", "PO번호", "줄", "고객 품목코드", "공장 품목코드", "주문 수량", "출하 수량", "공장 주문번호", "한 일", "마지막 출하"]
 LEFT_FILE, LEFT_COLUMNS = "못넣음.csv", ["고객", "무엇", "까닭", "일시"]
 DONE_FILE, DONE_COLUMNS = "넣음.csv", ["고객", "일시", "파일 수", "읽은 내용"]
 NEW, CHANGED, FILLED, REMOVED = "새 줄", "새 서류대로 고침", "빈 칸 채움", "뺌"
@@ -145,7 +145,7 @@ def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
     def record(po_no: str, lines, order: str, what: str) -> None:
         for l in lines:
             records.append({"일시": stamp, "고객": customer, "PO번호": po_no, "줄": l.line, "고객 품목코드": l.part, "공장 품목코드": l.factory,
-                            "주문 수량": show(l.ordered), "출하 수량": show(l.shipped), "공장 주문번호": order, "한 일": what})
+                            "주문 수량": show(l.ordered), "출하 수량": show(l.shipped), "공장 주문번호": order, "한 일": what, "마지막 출하": l.last_ship})
 
     done.sort(key=lambda out: (out.date or "9999", out.po_no))
     kept: list[OutPo] = []                             # 넣었거나 이미 있어 그대로 둔 PO(공장코드 파일에는 이것들의 짝만 넣는다)
@@ -154,7 +154,11 @@ def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
         have = [i for i, r in enumerate(rows) if po_key(r.po_no) == key]
         fresh = _rows(out, short)
         same_items = {item_code(rows[i].part) for i in have} == {item_code(l.part) for l in out.lines}
-        if not have:
+        if not have and key in in_main:             # 지금 프로그램이 출하한 PO 인데 PO누적에 줄이 없다: 넣으면 같은 출하를 두 번 센다
+            problems.append(Problem(f"PO {out.po_no}", "지금 프로그램(PO 작업실)의 출하기록에 이 PO 의 출하가 있는데 PO누적에는 줄이 없습니다. "
+                                    "같은 출하를 두 번 셀 수 있어 넣지 않았습니다. 대표에게 알려 주세요", out.po_no))
+            continue
+        elif not have:
             rows.extend(fresh)
             added.append(out)
             record(out.po_no, out.lines, out.factory_order, NEW)
@@ -223,6 +227,10 @@ def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
         if owner != customer or key in still or key in in_main:
             continue
         mine_rows = [r for r in rows if po_key(r.po_no) == key]
+        if any(r.keyin.strip() for r in mine_rows):    # 지금 프로그램이 정리한 PO(키인 파일이 있다): 빼면 그쪽 결과와 어긋난다
+            notes.append(f"PO {mine_rows[0].po_no}: 이제 보관 서류만으로는 확실하지 않거나 서류에서 사라졌지만, PO 작업실에서 정리한 PO 라 "
+                         "PO누적에서 빼지 않았습니다. 출하 수량이 맞는지 사람이 한 번 봐 주세요")
+            continue
         if mine_rows:
             rows[:] = [r for r in rows if po_key(r.po_no) != key]
             removed.append(mine_rows[0].po_no)
@@ -282,8 +290,9 @@ def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
     lines.extend(f"알림: {note}" for note in notes)
     partial = [o for o in added + changed if any(l.shipped > 0 for l in o.lines) and any(l.shipped < l.ordered for l in o.lines)]
     if partial:
-        lines.append(f"일부만 선적한 PO {len(partial)}건: {', '.join(o.po_no for o in partial)} — 나머지 공장 서류가 오면 「공장 CI 왔어」를 하기 "
-                     "전에 대표에게 알려 주세요(지금 프로그램은 예전 출하분을 모릅니다)")
+        lines.append(f"일부만 선적한 PO {len(partial)}건: {', '.join(o.po_no for o in partial)} — 나머지 공장 서류가 오면 PO 작업실에서 그 PO 의 "
+                     "PDF 를 PO입력 폴더에 넣고 「PO 정리해 줘」를 한 다음 「공장 CI 왔어」를 하세요. 이미 나간 수량은 PO 작업실이 이어서 셉니다"
+                     "(PO 작업실이 2026-11-30 이후 판이어야 합니다)")
     differ = [p for p in problems if p.what == DIFFERENT]
     problems = [p for p in problems if p.what != DIFFERENT]
     if differ:
