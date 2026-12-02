@@ -209,3 +209,82 @@ def test_factory_item_is_cleared_and_twin_columns_stop(box):
     wb.save(path)
     with pytest.raises(CodeError, match="Item Code"):
         load_codes(path)
+
+
+# ---- Item 을 품명 칸에서도 찾는다(2026-12-02 대표 지시 · PO 작업실 markup.item_from 과 같은 규칙) ----
+@pytest.mark.parametrize("part, desc, expected", [
+    ("0120A001", "ACMEITEM0X-0120A001 Coolant unit", "ACMEITEM0X"),
+    ("0120A001", "ACMEITEM0X-0120A001", "ACMEITEM0X"),
+    ("ACMEITEM0X-0120A001", "Coolant unit", "ACMEITEM0X"),
+    ("0120A001", "ACMEITEM0X-0120A002 Coolant unit", ""),                # 품목코드가 다르면 Item 이 아니다
+    ("0120A001", "Coolant ACMEITEM0X-0120A001", ""),                     # 첫 낱말만 본다
+    ("0120A001", "Coolant unit", ""), ("0120A001", "", ""), ("0120A001", None, ""),
+])
+def test_item_from_the_part_or_the_first_word_of_the_description(part, desc, expected):
+    from archive.keys import item_from
+    assert item_from(part, desc) == expected
+
+
+def joined_order(root, data, no="PO-1001", number="DN-0001", order="140000000001", month="03"):
+    from tests.helpers import cidn_doc, factory_doc, po_doc, put
+    put(root, data, f"ACME/{no}/PO_{no}.pdf", [po_doc(no, day=f"2026-{month}-01",
+                                                      items=(("0120A001", "ACMEITEM0X-0120A001 Coolant unit", "10", "9,700.00"),
+                                                             ("0120A002", "Manifold", "4", "1,850.00")))])
+    for kind in ("공장CI", "공장DN"):
+        put(root, data, f"ACME/{no}/factory_{kind}.pdf", [factory_doc(kind, number, order, f"2026-{month}-20", f"2026-{month}-05")])
+    put(root, data, f"ACME/{no}/CIDN_{no}.pdf", [cidn_doc("고객CI", no, f"2026-{month}-21"), cidn_doc("고객DN", no, f"2026-{month}-21")])
+
+
+def test_apply_writes_the_item_found_in_the_po_description(box):
+    root, data = box
+    joined_order(root, data)
+    run(data, "scan", str(root))
+    out = run(data, "apply", "ACME")
+    assert "공장코드: 2개를 넣었습니다" in out, out
+    rows = list(openpyxl.load_workbook(data / CODE_FILE).worksheets[0].iter_rows(min_row=2, values_only=True))
+    assert [r[:4] for r in rows] == [("ACMEITEM0X", "0120A001", "ACMEA", "ACMEA-00000001"), (None, "0120A002", "ACMEB", "ACMEB-00000002")]
+
+
+def test_a_blank_item_of_a_row_that_was_already_there_is_filled_and_a_written_one_is_kept(box):
+    _, data = box
+    path = data / CODE_FILE
+    backup = work_dir(data) / "백업"
+    plain = [("0120A001", "ACMEA-00000001", "", "Coolant unit", "보관 서류 ACME/PO-1", "보관 서류로 맞춤"),
+             ("0120A002", "ACMEB-00000002", "", "Manifold", "보관 서류 ACME/PO-1", "보관 서류로 맞춤")]
+    add_codes(path, plain, NOW, backup)
+    wb = openpyxl.load_workbook(path)                                           # 둘째 줄에는 사람이 Item 을 적어 두었다
+    wb.worksheets[0].cell(3, 1).value = "HANDITEM01"
+    wb.save(path)
+    joined = [("0120A001", "ACMEA-00000001", "", "ACMEITEM0X-0120A001 Coolant unit", "보관 서류 ACME/PO-2", "보관 서류로 맞춤"),
+              ("0120A002", "ACMEB-00000002", "", "OTHERITEM9-0120A002 Manifold", "보관 서류 ACME/PO-2", "보관 서류로 맞춤")]
+    report = add_codes(path, joined, NOW, backup)
+    assert report["items"] == ["ACMEITEM0X(0120A001)"] and report["added"] == []
+    ws = openpyxl.load_workbook(path).worksheets[0]
+    assert [ws.cell(r, 1).value for r in (2, 3)] == ["ACMEITEM0X", "HANDITEM01"]
+    before = path.read_bytes()
+    assert add_codes(path, joined, NOW, backup)["items"] == [] and path.read_bytes() == before     # 채울 것이 없으면 파일을 건드리지 않는다
+
+
+def test_apply_tells_when_it_fills_an_item_later(box):
+    root, data = box
+    complete_order(root, data)                                                  # 품명에 품목이 없는 PO
+    run(data, "scan", str(root))
+    run(data, "apply", "ACME")
+    joined_order(root, data, "PO-2002", "DN-0002", "140000000002", "04")                                         # 같은 품목을 「품목-품목코드」로 적은 다른 PO
+    run(data, "scan", str(root))
+    out = run(data, "apply", "ACME")
+    assert "공장코드: Item 1칸을 채웠습니다 — ACMEITEM0X(0120A001)" in out, out
+    assert openpyxl.load_workbook(data / CODE_FILE).worksheets[0].cell(2, 1).value == "ACMEITEM0X"
+
+
+def test_a_table_that_keeps_its_old_shape_gets_no_item(box):
+    from openpyxl.worksheet.table import Table
+    _, data = box
+    path = data / CODE_FILE
+    old_table(path)
+    wb = openpyxl.load_workbook(path)
+    wb.worksheets[0].add_table(Table(displayName="Codes", ref="A1:H3"))
+    wb.save(path)
+    before = path.read_bytes()
+    report = add_codes(path, [("0120A009", "ACMEZ-00000009", "", "ACMEITEM0X-0120A009 Old unit", "시험", "시험")], NOW, work_dir(data) / "백업")
+    assert report["items"] == [] and report["same"] == ["0120A009"] and path.read_bytes() == before

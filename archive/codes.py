@@ -12,7 +12,7 @@ import openpyxl
 from openpyxl.styles import Font
 from openpyxl.utils import column_index_from_string, get_column_letter
 
-from archive.keys import item_code, spec_key, squash
+from archive.keys import item_code, item_from, spec_key, squash
 from archive.names import FACTORY_CODE, FACTORY_ITEM, ITEM, ITEM_CODE, SPEC_CODE, canon, factory_item
 from archive.store import backup_copy
 
@@ -161,14 +161,22 @@ def _upgrade(ws) -> dict[str, int]:
     return at
 
 
-def add_codes(path: Path, entries: list[tuple[str, str, str, str, str, str]], now: datetime, backup_dir: Path) -> dict[str, list[str]]:
-    """entries: (품목코드, 공장코드, 사양 코드, 품명, 출처, 확인 글). 돌려주는 것: added · filled · same · different.
+def add_codes(path: Path, entries: list[tuple[str, str, str, str, str, str]], now: datetime, backup_dir: Path,
+              items: "dict[str, str] | None" = None) -> dict[str, list[str]]:
+    """entries: (품목코드, 공장코드, 사양 코드, 품명, 출처, 확인 글). 돌려주는 것: added · filled · same · different · items.
 
     없는 품목은 새 줄. 공장 코드가 같고 표의 사양 칸만 비었으면 그 칸을 채운다. 공장 코드가 다르면 바꾸지 않는다(different).
+    items: item_code(품목코드) → 품목(Item). 없으면 entries 의 품목코드 · 품명에서 찾는다(keys.item_from). 새 줄에는 Item 을 함께 적고,
+    이미 있던 줄은 Item 칸이 비었을 때만 채운다(items 에 「품목(품목코드)」로 돌려준다). 적힌 Item 은 바꾸지 않는다.
     """
     path = Path(path)
     table = load_codes(path)
-    report: dict[str, list[str]] = {"added": [], "filled": [], "same": [], "different": []}
+    report: dict[str, list[str]] = {"added": [], "filled": [], "same": [], "different": [], "items": []}
+    if items is None:
+        items = {}
+        for customer, _, _, name, _, _ in entries:
+            if item_from(customer, name):
+                items.setdefault(item_code(customer), item_from(customer, name))
     fresh: list[tuple] = []
     fills: dict[str, tuple[str, str]] = {}
     for customer, factory, spec, name, source, note in entries:
@@ -184,12 +192,12 @@ def add_codes(path: Path, entries: list[tuple[str, str, str, str, str, str]], no
             table[key] = (old[0], old[1], spec)
         else:
             report["same"].append(customer)
-    if not fresh and not fills:
+    existed = path.exists()
+    if not fresh and not fills and not (items and existed):
         return report
-    if path.exists():
+    if existed:
         wb = openpyxl.load_workbook(path)
         ws = wb.worksheets[0]
-        backup_copy(path, backup_dir, now)
     else:
         wb = openpyxl.Workbook()
         ws = wb.active
@@ -207,6 +215,7 @@ def add_codes(path: Path, entries: list[tuple[str, str, str, str, str, str]], no
             customer_cell = _text(ws.cell(r, at[CUSTOMER]).value)
             if customer_cell and not _text(ws.cell(r, at[FACTORY]).value):
                 blank.setdefault(item_code(customer_cell), r)
+        new_rows: set[int] = set()
         offset = 0
         for customer, factory, spec, name, source, note in fresh:
             row_no = blank.pop(item_code(customer), None)
@@ -214,14 +223,16 @@ def add_codes(path: Path, entries: list[tuple[str, str, str, str, str, str]], no
             if row_no is None:
                 offset += 1
                 row_no = last + offset
-            for column, value in ((CUSTOMER, customer), (FACTORY_ITEM, factory_item(factory) or None), (FACTORY, factory), (SPEC, spec or None), (NAME, name or None), (SOURCE, source),
-                                  (DAY, f"{now:%Y-%m-%d}"), (NOTE, note)):
-                if column not in at:                   # 모양을 바꾸지 않는 표에는 Factory Item 칸이 없다
+            new_rows.add(row_no)
+            for column, value in ((ITEM, items.get(item_code(customer)) or None), (CUSTOMER, customer),
+                                  (FACTORY_ITEM, factory_item(factory) or None), (FACTORY, factory), (SPEC, spec or None),
+                                  (NAME, name or None), (SOURCE, source), (DAY, f"{now:%Y-%m-%d}"), (NOTE, note)):
+                if column not in at:                   # 모양을 바꾸지 않는 표에는 Item · Factory Item 칸이 없다
                     continue
                 if fill_only and (column == CUSTOMER or _text(ws.cell(row_no, at[column]).value)):
                     continue                           # 있는 글은 그대로 둔다
                 cell = ws.cell(row_no, at[column], value)
-                if column in (CUSTOMER, FACTORY_ITEM, FACTORY, SPEC):
+                if column in (ITEM, CUSTOMER, FACTORY_ITEM, FACTORY, SPEC):
                     cell.number_format = "@"
             report["added"].append(customer)
         for r in range(2, last + 1):
@@ -230,6 +241,17 @@ def add_codes(path: Path, entries: list[tuple[str, str, str, str, str, str]], no
                 ws.cell(r, at[SPEC], got[1]).number_format = "@"
                 if got[0] not in report["filled"]:
                     report["filled"].append(got[0])
+        if ITEM in at:                                 # 이미 있던 줄: Item 칸이 비었을 때만 채운다
+            for r in range(2, last + 1):
+                code = _text(ws.cell(r, at[CUSTOMER]).value)
+                item = items.get(item_code(code)) if code and r not in new_rows else None
+                if item and _text(ws.cell(r, at[FACTORY]).value) and not _text(ws.cell(r, at[ITEM]).value):
+                    ws.cell(r, at[ITEM], item).number_format = "@"
+                    report["items"].append(f"{item}({code})")
+        if not (report["added"] or report["filled"] or report["items"]):
+            return report                              # 바뀐 것이 없으면 파일을 건드리지 않는다
+        if existed:
+            backup_copy(path, backup_dir, now)
         temp = path.with_name(f"~{path.name}.tmp")
         try:
             wb.save(temp)

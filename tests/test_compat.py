@@ -96,3 +96,13 @@ def test_the_code_table_and_the_names_are_the_same_as_the_main_program(workroom)
     assert codes.CODE_COLUMNS == factory_codes._ALL_COLUMNS
     ours = (Path(__file__).resolve().parents[1] / "archive" / "names.py").read_bytes().replace(b"\r\n", b"\n")
     assert ours == (MAIN / "workroom" / "names.py").read_bytes().replace(b"\r\n", b"\n")
+
+
+def test_item_from_is_the_same_as_the_main_program(workroom):
+    from archive import keys
+    _, _, markup, _ = workroom
+    for part, desc in (("0120A001", "ACMEITEM0X-0120A001 Coolant unit"), ("ACMEITEM0X-0120A001", "Coolant"), ("0120A001", "ACMEITEM0X-0120A002 x"),
+                       ("0120A001", "Coolant ACMEITEM0X-0120A001"), ("0120A001", ""), ("0120A001", None), ("PCT-0120A001", "x"),
+                       ("0120A001", "  acmeitem0x-0120a001\tCoolant"), ("0120A001-0120A002", "x"), (1234.0, "x")):
+        assert keys.item_from(part, desc) == markup.item_from(part, desc), (part, desc)
+        assert keys.item_prefix(part) == markup.item_prefix(part), part

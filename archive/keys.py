@@ -37,6 +37,29 @@ def item_code(value) -> str:
     return key
 
 
+def item_prefix(value) -> str:
+    """품목 글이 「품목-품목코드」(예 ACMEITEM0X-0120A001)일 때 앞의 품목(Item)을 적힌 글자 그대로. 그 모양이 아니면 빈 글자."""
+    text = str(value).strip() if value is not None and not isinstance(value, bool) else ""
+    joined = _JOINED.match(text.casefold())
+    if joined and _looks_like_code(joined.group(2)):
+        return text[:len(joined.group(1))]
+    return ""
+
+
+def item_from(part, desc) -> str:
+    """그 줄의 품목(Item): 품목코드 칸에 「품목-품목코드」로 붙어 왔으면 그 앞부분, 아니면 품명 칸의 첫 낱말에서 찾는다.
+
+    품명 칸의 첫 낱말이 「품목-품목코드」 모양이고 그 품목코드가 이 줄의 품목코드와 같을 때만 본다. 없으면 빈 글자.
+    PO 작업실의 markup.item_from 과 같은 규칙이다(tests/test_compat.py 가 견준다)."""
+    found = item_prefix(part)
+    if found:
+        return found
+    words = str(desc).split() if desc is not None and not isinstance(desc, bool) else []
+    if words and item_prefix(words[0]) and item_code(words[0]) == item_code(part):
+        return item_prefix(words[0])
+    return ""
+
+
 def squash(text) -> str:
     """공장코드 · 번호 견주기: 빈칸과 대소문자를 무시한다."""
     return re.sub(r"\s+", "", str(text or "")).casefold()

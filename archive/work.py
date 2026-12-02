@@ -13,7 +13,7 @@ import openpyxl
 
 from archive import docs
 from archive.codes import CODE_FILE, add_codes, load_codes
-from archive.keys import exact, item_code, po_key, show, squash
+from archive.keys import exact, item_code, item_from, po_key, show, squash
 from archive.ledger import DONE, FILE, OPEN, Row, ledger_path, read_ledger, write_ledger
 from archive.matching import OutPo, Problem, match
 from archive.store import TOP, StoreError, backup_copy, is_locked, listed, read_csv, read_path, work_dir, write_csv
@@ -262,7 +262,12 @@ def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
             problems.append(Problem(DIFFERENT, f"{entry[0]}: 표 {first[1]} · 서류 {entry[1]}({entry[4]})"))
     if unique and not (data / CODE_FILE).exists():
         made.append(CODE_FILE)
-    report = add_codes(data / CODE_FILE, unique, now, work / "백업") if unique else {"added": [], "filled": [], "different": []}
+    items: dict[str, str] = {}                         # 품목코드 → 품목(Item): 이번에 읽은 PO 가운데 「품목-품목코드」로 적힌 것(품목코드 칸 · 품명 칸)
+    for entry in entries:
+        if item_from(entry[0], entry[3]):
+            items.setdefault(item_code(entry[0]), item_from(entry[0], entry[3]))
+    report = (add_codes(data / CODE_FILE, unique, now, work / "백업", items) if unique
+              else {"added": [], "filled": [], "different": [], "items": []})
     problems.extend(Problem(DIFFERENT, text) for text in report["different"])
 
     keep = [r for r in read_csv(work / LEFT_FILE) if r.get("고객") != customer]
@@ -287,7 +292,9 @@ def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
         lines.append(f"공장코드: {len(report['added'])}개를 넣었습니다 — {', '.join(report['added'])}")
     if report["filled"]:
         lines.append(f"공장코드: 사양 코드 {len(report['filled'])}칸을 채웠습니다 — {', '.join(report['filled'])}")
-    if not (added or changed or removed or report["added"] or report["filled"] or any(c for _, c in filled)):
+    if report["items"]:
+        lines.append(f"공장코드: Item {len(report['items'])}칸을 채웠습니다 — {', '.join(report['items'])}")
+    if not (added or changed or removed or report["added"] or report["filled"] or report["items"] or any(c for _, c in filled)):
         lines.append("새로 넣은 것이 없습니다")
     lines.extend(f"알림: {note}" for note in notes)
     partial = [o for o in added + changed if any(l.shipped > 0 for l in o.lines) and any(l.shipped < l.ordered for l in o.lines)]
