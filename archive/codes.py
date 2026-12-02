@@ -10,7 +10,7 @@ from pathlib import Path
 
 import openpyxl
 from openpyxl.styles import Font
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
 
 from archive.keys import item_code, spec_key, squash
 from archive.names import FACTORY_CODE, FACTORY_ITEM, ITEM, ITEM_CODE, SPEC_CODE, canon, factory_item
@@ -50,6 +50,10 @@ def load_codes(path: Path) -> dict[str, tuple[str, str, str]]:
     header = [canon(_text(v)) for v in (rows[0] if rows else [])]
     if CUSTOMER not in header or FACTORY not in header:
         raise CodeError(f"{CODE_FILE} 첫 줄(머리글)에 '{CUSTOMER}' 와 '{FACTORY}' 열이 있어야 합니다")
+    twice = [name for name in (CUSTOMER, FACTORY, SPEC) if header.count(name) > 1]
+    if twice:        # 옛 이름과 새 이름의 칸이 함께 있으면 어느 칸이 맞는지 알 수 없다
+        raise CodeError(f"{CODE_FILE} 첫 줄(머리글)에 같은 뜻의 칸이 둘 있습니다({', '.join(twice)} — 옛 이름의 칸과 새 이름의 칸이 "
+                        "함께 있는지 보세요). 한 칸만 남기고 다시 하세요(아무것도 넣지 않았습니다)")
     at = {name: header.index(name) for name in (CUSTOMER, FACTORY, SPEC) if name in header}
 
     def cell(row, name):
@@ -72,38 +76,88 @@ def load_codes(path: Path) -> dict[str, tuple[str, str, str]]:
     return table
 
 
+def _special(ws) -> list[str]:
+    """칸을 끼워 넣으면 어긋나는 엑셀 기능이 이 통합 문서에 있는지(PO 작업실 factory_codes._special 과 같은 조건).
+
+    표 서식의 범위 · 병합 · 필터 · 데이터 유효성 · 조건부 서식 · 수식은 칸을 끼워 넣어도 옛 자리에 남는다. 그런 표는 모양을 바꾸지 않는다.
+    """
+    found: list[str] = []
+    if ws.tables:
+        found.append("표 서식")
+    if ws.merged_cells.ranges:
+        found.append("병합한 칸")
+    if ws.auto_filter.ref:
+        found.append("필터")
+    if ws.data_validations is not None and ws.data_validations.dataValidation:
+        found.append("데이터 유효성")
+    if len(ws.conditional_formatting):
+        found.append("조건부 서식")
+    book = ws.parent
+    if any(cell.data_type == "f" for sheet in book.worksheets for row in sheet.iter_rows() for cell in row):
+        found.append("수식")
+    if len(book.defined_names) or any(sheet.print_area for sheet in book.worksheets):
+        found.append("이름 정의 · 인쇄 영역")
+    return found
+
+
+def _insert_column(ws, at: int, name: str) -> None:
+    """at 자리에 빈 칸을 끼워 넣고 머리글을 적는다. 칸 너비 · 숨김 · 틀 고정이 제 칸을 따라가게 한다."""
+    dims: dict[int, tuple] = {}
+    last = max(ws.max_column, at) + 1
+    for key, dim in list(ws.column_dimensions.items()):
+        low = dim.min or column_index_from_string(key)
+        for n in range(low, min(dim.max or low, last) + 1):      # 엑셀이 저장한 표는 같은 너비의 칸이 한 묶음(min~max)이다
+            dims[n] = (dim.width, bool(dim.hidden))
+    ws.insert_cols(at)
+    for key in list(ws.column_dimensions.keys()):
+        del ws.column_dimensions[key]
+    for n, (width, hidden) in dims.items():
+        dim = ws.column_dimensions[get_column_letter(n + 1 if n >= at else n)]
+        if width is not None:
+            dim.width = width
+        dim.hidden = hidden
+    ws.column_dimensions[get_column_letter(at)].width = WIDTHS[name]
+    ws.cell(1, at, name).font = Font(bold=True)
+    pane = ws.freeze_panes
+    if pane:
+        letters = "".join(ch for ch in pane if ch.isalpha())
+        frozen = column_index_from_string(letters)
+        if at < frozen:                                 # 고정한 칸들 사이에 끼워 넣었으면 고정 자리를 한 칸 민다
+            ws.freeze_panes = f"{get_column_letter(frozen + 1)}{pane[len(letters):]}"
+
+
 def _upgrade(ws) -> dict[str, int]:
     """시트를 지금 모양으로 맞추고 칸 이름 → 칸 번호를 돌려준다(쓰기 직전에만 부른다).
 
     옛 칸 이름을 새 이름으로 바꾸고, 없으면 Item 칸(Item Code 바로 앞) · Factory Item 칸(Factory Code 바로 앞)을 끼워 넣고,
     Spec Code · 품명 · 출처 · 넣은 날 · 확인 칸을 끝에 더한다. Factory Item 은 Factory Code 로 다시 채운다(계산되는 칸).
+
+    표 서식 · 병합 · 필터 · 수식 같은 엑셀 기능이 있는 표(_special)는 머리글도 칸 자리도 바꾸지 않는다 — 옛 이름 그대로 읽고 쓴다.
+    그때 돌려주는 것에는 Factory Item 칸이 없을 수 있다.
     """
     def header() -> list[str]:
         return [canon(_text(c.value)) for c in ws[1]]
 
-    for cell in ws[1]:
-        if cell.value is not None and canon(_text(cell.value)) != str(cell.value):
-            cell.value = canon(_text(cell.value))
-    for new, before in ((ITEM, CUSTOMER), (FACTORY_ITEM, FACTORY)):
-        if new in header():
-            continue
-        at = header().index(before) + 1
-        widths = {n: ws.column_dimensions[get_column_letter(n)].width for n in range(at, ws.max_column + 1)}
-        ws.insert_cols(at)
-        for n, width in widths.items():                # 끼워 넣은 칸 뒤의 너비를 한 칸씩 민다
-            ws.column_dimensions[get_column_letter(n + 1)].width = width
-        ws.column_dimensions[get_column_letter(at)].width = WIDTHS[new]
-        ws.cell(1, at, new).font = Font(bold=True)
+    if not _special(ws):
+        for cell in ws[1]:
+            if cell.value is not None and canon(_text(cell.value)) != str(cell.value):
+                cell.value = canon(_text(cell.value))
+        for new, before in ((ITEM, CUSTOMER), (FACTORY_ITEM, FACTORY)):
+            if new not in header():
+                _insert_column(ws, header().index(before) + 1, new)
     names_now = header()
     for column in (SPEC, NAME, SOURCE, DAY, NOTE):
         if column not in names_now:
             names_now.append(column)
             ws.cell(1, len(names_now), column).font = Font(bold=True)
     at = {column: names_now.index(column) + 1 for column in names_now if column}
-    for r in range(2, ws.max_row + 1):
-        code = _text(ws.cell(r, at[FACTORY]).value)
-        if code or ws.cell(r, at[FACTORY_ITEM]).value not in (None, ""):
-            ws.cell(r, at[FACTORY_ITEM], factory_item(code) or None).number_format = "@"
+    if FACTORY_ITEM in at:
+        for r in range(2, ws.max_row + 1):
+            code = _text(ws.cell(r, at[FACTORY]).value)
+            cell = ws.cell(r, at[FACTORY_ITEM])
+            if code or cell.value not in (None, ""):
+                cell.value = factory_item(code) or None       # `-` 가 없는 공장코드면 비운다
+                cell.number_format = "@"
     return at
 
 
@@ -162,6 +216,8 @@ def add_codes(path: Path, entries: list[tuple[str, str, str, str, str, str]], no
                 row_no = last + offset
             for column, value in ((CUSTOMER, customer), (FACTORY_ITEM, factory_item(factory) or None), (FACTORY, factory), (SPEC, spec or None), (NAME, name or None), (SOURCE, source),
                                   (DAY, f"{now:%Y-%m-%d}"), (NOTE, note)):
+                if column not in at:                   # 모양을 바꾸지 않는 표에는 Factory Item 칸이 없다
+                    continue
                 if fill_only and (column == CUSTOMER or _text(ws.cell(row_no, at[column]).value)):
                     continue                           # 있는 글은 그대로 둔다
                 cell = ws.cell(row_no, at[column], value)

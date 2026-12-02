@@ -294,7 +294,7 @@ def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
     if partial:
         lines.append(f"일부만 선적한 PO {len(partial)}건: {', '.join(o.po_no for o in partial)} — 나머지 공장 서류가 오면 PO 작업실에서 그 PO 의 "
                      "PDF 를 PO입력 폴더에 넣고 「PO 정리해 줘」를 한 다음 「공장 CI 왔어」를 하세요. 이미 나간 수량은 PO 작업실이 이어서 셉니다"
-                     "(PO 작업실이 2026-11-30 이후 판이어야 합니다)")
+                     "(PO 작업실이 2026-12-02 이후 판이어야 합니다)")
     differ = [p for p in problems if p.what == DIFFERENT]
     problems = [p for p in problems if p.what != DIFFERENT]
     if differ:
