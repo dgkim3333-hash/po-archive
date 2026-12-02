@@ -130,3 +130,28 @@ def test_po_the_main_program_has_processed_is_not_removed(box):
     assert [(r.po_no, r.shipped, r.keyin) for r in after] == [("PO-1001", D(6), "키인_PO-1001.xlsx"), ("PO-1001", D(0), "키인_PO-1001.xlsx")], out
     assert "뺐습니다" not in out and "PO 작업실에서 정리한 PO" in out
     assert [r["한 일"] for r in read_csv(work_dir(data) / LOG_FILE)] == ["새 줄", "새 줄"]
+
+
+def test_rows_the_main_program_rewrote_are_left_as_they_are(box):
+    """지금 프로그램이 정리해 줄을 바꾼 PO(PO번호 표기 · 키인 · 날짜 모양이 달라짐): 다시 넣어도 그 표기를 지키고, 달라진 것이 없으면 고치지 않는다."""
+    from datetime import date
+    from archive.ledger import write_ledger
+    root, data = box
+    partial(root, data)
+    for spelling in ("PO-1001", "PO 1001"):
+        rows = read_ledger(data)
+        for row in rows:
+            row.po_no, row.keyin, row.po_date = spelling, "키인_PO-1001.xlsx", date(2026, 3, 1)
+        write_ledger(ledger_path(data), rows)
+        before = ledger_path(data).read_bytes()
+        log = len(read_csv(work_dir(data) / LOG_FILE))
+        out = run(data, "apply", "ACME", now=LATER)
+        assert "고쳤습니다" not in out and "새로 넣은 것이 없습니다" in out, out
+        assert ledger_path(data).read_bytes() == before and len(read_csv(work_dir(data) / LOG_FILE)) == log
+        assert {r.po_no for r in read_ledger(data)} == {spelling}
+    put(root, data, "ACME/ci2.pdf", [factory_doc("공장CI", "DN-0002", day="2026-04-10", items=(("ACMEA-00000001", "", "2", ""),))])
+    put(root, data, "ACME/cidn2.pdf", [cidn_doc(day="2026-04-11", items=(("0120A001", "2"),))])
+    run(data, "scan", str(root))
+    out = run(data, "apply", "ACME", now=LATER)                                 # 정말 달라졌을 때는 고치되 표기는 지킨다
+    rows = read_ledger(data)
+    assert "고쳤습니다" in out and {r.po_no for r in rows} == {"PO 1001"} and rows[0].shipped == D(8) and rows[0].keyin == "키인_PO-1001.xlsx"

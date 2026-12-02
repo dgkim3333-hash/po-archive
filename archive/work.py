@@ -167,6 +167,8 @@ def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
             continue
         elif key in ours and key not in in_main:       # 이 프로그램이 넣었고 지금 프로그램이 아직 출하하지 않은 PO: 새로 읽은 서류대로
             old = {item_code(rows[i].part): rows[i] for i in have}
+            for r in fresh:                            # PO번호 표기는 있던 줄의 것을 지킨다(지금 프로그램이 「PO-1001」로 정리한 줄을
+                r.po_no = rows[have[0]].po_no          # 「PO 1001」로 되돌리면 그쪽이 그 PO 를 찾지 못한다 — 검토 12-02)
             for r in fresh:                            # 나중에 사람(또는 지금 프로그램)이 채운 칸은 지우지 않는다
                 was = old.get(item_code(r.part))
                 if was is None:
