@@ -80,7 +80,7 @@ def test_rest_of_the_same_factory_order_follows_the_first_shipment():
     rest = ship("DN-2", day="2026-04-02", lines=(("ACMEA-00000001", "4", "", ""), ("ACMEB-00000002", "4", "", "")))
     done, problems = match([po("PO-1"), po("PO-2", day="2026-03-02")], [first, rest],
                            [cidn("PO-1", lines=(("0120A001", "6"),))])
-    assert problems == []                                   # 둘째 출하는 고객 CI 가 없지만 같은 공장 주문번호라 PO-1 이다
+    assert problems == []                                   # 둘째 출하는 고객 CI 가 없지만 같은 공장 PO 번호라 PO-1 이다
     by = {p.po_no: p for p in done}
     assert [(l.shipped, l.factory, l.last_ship) for l in by["PO-1"].lines] == [(D(10), "ACMEA-00000001", "2026-04-02"), (D(4), "ACMEB-00000002", "2026-04-02")]
     assert by["PO-2"].lines[0].shipped == D(0)
@@ -143,7 +143,7 @@ def test_two_factory_order_numbers_on_one_po_leave_it_out():
     a = ship("DN-1", "ORD-1", lines=(("ACMEA-00000001", "10", "", ""),))
     b = ship("DN-2", "ORD-2", day="2026-04-01", lines=(("ACMEB-00000002", "4", "", ""),))
     done, problems = match([po()], [a, b], [cidn(lines=(("0120A001", "10"),)), cidn(day="2026-04-02", lines=(("0120A002", "4"),))])
-    assert done == [] and any("공장 주문번호가 둘" in p.why for p in problems)
+    assert done == [] and any("공장 PO 번호가 둘" in p.why for p in problems)
 
 
 def test_two_shipments_with_the_same_quantities_and_one_customer_cidn_are_not_guessed():

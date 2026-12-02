@@ -1,9 +1,9 @@
 """짝 맞추기. 여기는 계산만 한다 — 파일을 읽거나 쓰지 않는다.
 
-한 고객의 고객 PO · 공장 출하(공장 CI/DN 을 공장 번호로 묶은 것) · 고객 CI/DN 을 받아, PO 마다 줄별 출하 수량 · 공장 품목코드 ·
-공장 주문번호를 정한다. 확실하지 않으면 넣지 않고 까닭을 돌려준다(틀린 짝이 들어가는 것보다 비워 두는 것이 낫다).
+한 고객의 고객 PO · 공장 출하(공장 CI/DN 을 공장 번호로 묶은 것) · 고객 CI/DN 을 받아, PO 마다 줄별 출하 수량 · 공장코드 ·
+공장 PO 번호를 정한다. 확실하지 않으면 넣지 않고 까닭을 돌려준다(틀린 짝이 들어가는 것보다 비워 두는 것이 낫다).
 
-차례: ① 고객 CI/DN 의 수량들이 공장 출하와 꼭 같으면 그 고객 CI/DN 의 PO ⓪ 같은 공장 주문번호가 이미 어느 PO 에 맞춰졌으면 그 PO
+차례: ① 고객 CI/DN 의 수량들이 공장 출하와 꼭 같으면 그 고객 CI/DN 의 PO ⓪ 같은 공장 PO 번호가 이미 어느 PO 에 맞춰졌으면 그 PO
 ② 둘 다 없으면 수량이 들어맞는 PO 가 하나뿐일 때만. 공장 서류가 없는 고객 CI/DN 은 출하 수량만 센다.
 """
 from dataclasses import dataclass, field
@@ -235,7 +235,7 @@ def match(pos: list[Po], shipments: list[Shipment], cidns: list[Cidn]) -> tuple[
         elif item.spec and not line.spec:
             line.spec = item.spec
 
-    orders: dict[str, str] = {}                        # 공장 주문번호 열쇠 → PO 열쇠
+    orders: dict[str, str] = {}                        # 공장 PO 번호 열쇠 → PO 열쇠
 
     def note_order(key: str, s: Shipment) -> None:
         if not s.order:
@@ -244,7 +244,7 @@ def match(pos: list[Po], shipments: list[Shipment], cidns: list[Cidn]) -> tuple[
         if not out[key].factory_order:
             out[key].factory_order = s.order
         elif squash(out[key].factory_order) != squash(s.order):
-            block(key, f"이 PO 에 맞춰진 공장 서류의 공장 주문번호가 둘입니다({out[key].factory_order} · {s.order}, 공장 번호 {s.number}). "
+            block(key, f"이 PO 에 맞춰진 공장 서류의 공장 PO 번호가 둘입니다({out[key].factory_order} · {s.order}, 공장 번호 {s.number}). "
                   "다른 PO 의 출하가 섞였을 수 있습니다")
 
     # ---- 고객 CI · DN ----
@@ -308,7 +308,7 @@ def match(pos: list[Po], shipments: list[Shipment], cidns: list[Cidn]) -> tuple[
             else:
                 unknown.append(item.code)
         if unknown:
-            out[key].notes.append(f"공장 번호 {s.number}: 수량이 같아 어느 품목인지 가릴 수 없는 공장 품목코드는 넣지 않았습니다({', '.join(unknown)})")
+            out[key].notes.append(f"공장 번호 {s.number}: 수량이 같아 어느 품목인지 가릴 수 없는 공장코드는 넣지 않았습니다({', '.join(unknown)})")
         return True
 
     # ---- 공장 출하 ----
@@ -344,7 +344,7 @@ def match(pos: list[Po], shipments: list[Shipment], cidns: list[Cidn]) -> tuple[
             key = keys[0]
             if told is not None and told != key:
                 names = f"{out[told].po_no}, {out[key].po_no}"
-                problems.append(Problem(f"공장 번호 {s.number}", f"공장 주문번호 {s.order} 는 PO {out[told].po_no} 의 것인데 수량이 같은 고객 CI · DN 은 "
+                problems.append(Problem(f"공장 번호 {s.number}", f"공장 PO 번호 {s.order} 는 PO {out[told].po_no} 의 것인데 수량이 같은 고객 CI · DN 은 "
                                         f"PO {out[key].po_no} 의 것입니다. 어느 PO 의 출하인지 알 수 없어 넣지 않았습니다"))
                 for k in (told, key):
                     block(k, f"공장 번호 {s.number} 가 이 PO 의 출하일 수 있어 출하 수량을 확정할 수 없습니다(후보 PO 가 여럿: {names})")
@@ -361,11 +361,11 @@ def match(pos: list[Po], shipments: list[Shipment], cidns: list[Cidn]) -> tuple[
             if s.broken:
                 c = sorted(same, key=lambda c: c.date)[0]
                 mine[key].remove(c)
-                apply_cidn(key, c, None)               # 수량은 고객 CI/DN 이 말해 준다. 공장 코드 · 공장 주문번호는 넣지 않는다
+                apply_cidn(key, c, None)               # 수량은 고객 CI/DN 이 말해 준다. 공장 코드 · 공장 PO 번호는 넣지 않는다
             elif len({lines_of(c) for c in same}) > 1:
                 # 수량은 같은데 품목이 다른 고객 CI/DN 이 여럿: 수량은 고객 CI/DN 이 세고 공장 코드는 넣지 않는다
                 note_order(key, s)
-                out[key].notes.append(f"공장 번호 {s.number}: 수량이 같은 고객 CI · DN 이 여럿이라 어느 품목인지 가릴 수 없어 공장 품목코드는 넣지 않았습니다")
+                out[key].notes.append(f"공장 번호 {s.number}: 수량이 같은 고객 CI · DN 이 여럿이라 어느 품목인지 가릴 수 없어 공장코드는 넣지 않았습니다")
             else:
                 c = sorted(same, key=lambda c: c.date)[0]
                 mine[key].remove(c)
@@ -414,10 +414,10 @@ def match(pos: list[Po], shipments: list[Shipment], cidns: list[Cidn]) -> tuple[
                 unknown.append(item.code)
         note_order(key, s)
         if unknown:
-            out[key].notes.append(f"공장 번호 {s.number}: 수량이 같아 어느 품목인지 가릴 수 없는 공장 품목코드는 넣지 않았습니다({', '.join(unknown)})")
+            out[key].notes.append(f"공장 번호 {s.number}: 수량이 같아 어느 품목인지 가릴 수 없는 공장코드는 넣지 않았습니다({', '.join(unknown)})")
 
     def could(s: Shipment) -> list[str]:
-        """그 출하가 속할 수 있는 PO 들: 날짜 순서가 맞고, 다른 공장 주문번호가 적히지 않았고, 품목마다 남은 수량이 있는 서로 다른 줄에
+        """그 출하가 속할 수 있는 PO 들: 날짜 순서가 맞고, 다른 공장 PO 번호가 적히지 않았고, 품목마다 남은 수량이 있는 서로 다른 줄에
         들어간다(어느 줄인지 가려지지 않아도). 넣지 못하게 된 PO 도 센다 — 그 PO 의 것일 수 있다."""
         keys = []
         for key in out:
@@ -432,7 +432,7 @@ def match(pos: list[Po], shipments: list[Shipment], cidns: list[Cidn]) -> tuple[
                     break
         return keys
 
-    # 같은 공장 주문번호의 출하는 한 묶음으로 본다(한 주문을 품목별로 나눠 출하하면 하나씩은 어느 줄인지 모른다 — 실제 서류의 모양)
+    # 같은 공장 PO 번호의 출하는 한 묶음으로 본다(한 주문을 품목별로 나눠 출하하면 하나씩은 어느 줄인지 모른다 — 실제 서류의 모양)
     together: dict[str, list[Shipment]] = {}
     pending: list[Shipment] = []
     for s in waiting:
@@ -461,11 +461,11 @@ def match(pos: list[Po], shipments: list[Shipment], cidns: list[Cidn]) -> tuple[
                                 max(days) if days else "", list(merged.values())))
     pending.sort(key=lambda s: (s.date or s.order_date or "", s.number))
     while pending:
-        s = next((x for x in pending if x.order and squash(x.order) in orders), pending[0])   # 공장 주문번호로 정해지는 것부터
+        s = next((x for x in pending if x.order and squash(x.order) in orders), pending[0])   # 공장 PO 번호로 정해지는 것부터
         pending.remove(s)
         what = f"공장 번호 {s.number}"
         known = orders.get(squash(s.order)) if s.order else None
-        candidates = [known] if known is not None else could(s)   # ⓪ 같은 공장 주문번호의 PO, 아니면 ② 들어갈 수 있는 PO
+        candidates = [known] if known is not None else could(s)   # ⓪ 같은 공장 PO 번호의 PO, 아니면 ② 들어갈 수 있는 PO
         names = ", ".join(out[k].po_no for k in candidates)
         if s.broken:
             for k in dict.fromkeys(torn.get(id(s), []) + candidates):

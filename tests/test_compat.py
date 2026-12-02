@@ -87,3 +87,12 @@ def test_keys_are_the_same_as_the_main_program(workroom):
         assert keys.po_key(text) == records.po_key(text), text
     for text in ("\\ACMEA/X/1/", " acmea/x ", "ACMEA/X/000300/000100"):
         assert keys.clean_spec(text).upper() == factory_codes.spec_key(text) or "000" in text
+
+
+def test_the_code_table_and_the_names_are_the_same_as_the_main_program(workroom):
+    """표의 칸 이름 · 칸 차례가 PO 작업실과 같고, 이름 정의 파일은 글자까지 같다(설계 「코드 이름」 2026-12-02)."""
+    from archive import codes
+    _, factory_codes, _, _ = workroom
+    assert codes.CODE_COLUMNS == factory_codes._ALL_COLUMNS
+    ours = (Path(__file__).resolve().parents[1] / "archive" / "names.py").read_bytes().replace(b"\r\n", b"\n")
+    assert ours == (MAIN / "workroom" / "names.py").read_bytes().replace(b"\r\n", b"\n")

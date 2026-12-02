@@ -12,11 +12,13 @@ import openpyxl
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
+from archive.names import FACTORY_CODE, FACTORY_PO, ITEM_CODE, SPEC_CODE, canon
+
 FOLDER = "PO누적"
 FILE = "PO누적.xlsx"
 SHEET = "PO누적"
-COLUMNS = ["PO번호", "고객", "발주일", "줄", "고객 품목코드", "공장 품목코드", "공장 사양 코드", "주문 수량", "출하 수량",
-           "남은 수량", "TP", "공장 주문번호", "키인 파일", "마지막 출하", "상태"]
+COLUMNS = ["PO번호", "고객", "발주일", "줄", ITEM_CODE, FACTORY_CODE, SPEC_CODE, "주문 수량", "출하 수량",
+           "남은 수량", "TP", FACTORY_PO, "키인 파일", "마지막 출하", "상태"]
 OPEN = "진행 중"
 DONE = "출하 완료"
 TEXT_COLUMNS = {1, 2, 5, 6, 7, 11, 12, 13, 14, 15}
@@ -78,7 +80,7 @@ def _read(path: Path) -> list[Row]:
         header = [c.value for c in wb[SHEET][1]]
         while header and header[-1] is None:
             header.pop()
-        if header != COLUMNS:
+        if [canon(h) for h in header] != COLUMNS:      # 옛 칸 이름(2026-12-02 전)도 읽는다. 쓸 때 새 이름이 된다
             raise LedgerError(f"{FILE} 의 머리글이 달라졌습니다. 머리글은 고치지 말고 되돌려 주세요")
         rows: list[Row] = []
         for no, r in enumerate(wb[SHEET].iter_rows(min_row=2, values_only=True), start=2):

@@ -26,7 +26,7 @@ def box(tmp_path):
 def table(data):
     ws = openpyxl.load_workbook(data / CODE_FILE).worksheets[0]
     head = [c.value for c in ws[1]]
-    return [dict(zip(head, [c.value for c in r])) for r in ws.iter_rows(min_row=2) if r[0].value]
+    return [dict(zip(head, [c.value for c in r])) for r in ws.iter_rows(min_row=2) if r[1].value]
 
 
 def rows_csv(path):
@@ -75,7 +75,7 @@ def test_complete_order_fills_both_files(box):
         ("PO-1001", "ACME", date(2026, 3, 1), 2, "0120A002", "ACMEB-00000002", "", D(4), D(4), D(0), "140000000001", "2026-03-20", DONE)]
     assert all(r.tp == "" and r.keyin == "" for r in rows)
     got = table(data)
-    assert [(r["고객 품목코드"], r["공장 품목코드"], r["공장 사양 코드"], r["품명"], r["출처"], r["넣은 날"]) for r in got] == [
+    assert [(r["Item Code"], r["Factory Code"], r["Spec Code"], r["품명"], r["출처"], r["넣은 날"]) for r in got] == [
         ("0120A001", "ACMEA-00000001", "ACMEA/X/1", "Coolant unit", "보관 서류 ACME/PO-1001", "2026-11-29"),
         ("0120A002", "ACMEB-00000002", None, "Manifold", "보관 서류 ACME/PO-1001", "2026-11-29")]
     assert all(r["확인"].startswith("보관 서류로 맞춤(수량)") and "확인 필요" not in r["확인"] for r in got)

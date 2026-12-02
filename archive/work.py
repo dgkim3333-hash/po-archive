@@ -182,7 +182,7 @@ def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
                 if was.factory_order.strip() and not r.factory_order:
                     r.factory_order = was.factory_order
                 elif was.factory_order.strip() and squash(was.factory_order) != squash(r.factory_order):
-                    text = f"PO {out.po_no}: PO누적의 공장 주문번호는 {was.factory_order}, 보관 서류는 {r.factory_order} 입니다. 바꾸지 않았습니다"
+                    text = f"PO {out.po_no}: PO누적의 공장 PO 번호는 {was.factory_order}, 보관 서류는 {r.factory_order} 입니다. 바꾸지 않았습니다"
                     if text not in notes:
                         notes.append(text)
                     r.factory_order = was.factory_order
@@ -214,7 +214,7 @@ def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
                         rows[i].factory_order = out.factory_order
                         cells += 1
                     elif squash(rows[i].factory_order) != squash(out.factory_order):
-                        text = f"PO {out.po_no}: PO누적의 공장 주문번호는 {rows[i].factory_order}, 보관 서류는 {out.factory_order} 입니다. 바꾸지 않았습니다"
+                        text = f"PO {out.po_no}: PO누적의 공장 PO 번호는 {rows[i].factory_order}, 보관 서류는 {out.factory_order} 입니다. 바꾸지 않았습니다"
                         if text not in notes:
                             notes.append(text)
             filled.append((out, cells))
@@ -298,7 +298,7 @@ def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
     differ = [p for p in problems if p.what == DIFFERENT]
     problems = [p for p in problems if p.what != DIFFERENT]
     if differ:
-        lines.append(f"표와 다름 {len(differ)}건(같은 고객 품목인데 공장 품목코드가 공장코드 파일과 다릅니다. 공장코드 파일은 그대로 두었고, "
+        lines.append(f"표와 다름 {len(differ)}건(같은 고객 품목인데 공장코드가 공장코드 파일과 다릅니다. 공장코드 파일은 그대로 두었고, "
                      "PO누적의 그 PO 줄에는 서류의 코드를 적었습니다):")
         lines.extend(f"  {p.why}" for p in differ)
     if problems:

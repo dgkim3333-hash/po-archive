@@ -38,7 +38,7 @@ def item_code(value) -> str:
 
 
 def squash(text) -> str:
-    """공장 품목코드 · 번호 견주기: 빈칸과 대소문자를 무시한다."""
+    """공장코드 · 번호 견주기: 빈칸과 대소문자를 무시한다."""
     return re.sub(r"\s+", "", str(text or "")).casefold()
 
 

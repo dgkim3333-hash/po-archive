@@ -263,7 +263,7 @@ def test_prices_that_are_close_do_not_decide_anything():
 
 def test_shipments_of_one_factory_order_are_looked_at_together():
     """실제 자료의 모양: 한 주문을 품목 하나씩 따로 출하했다(출하마다 품목 하나 · 수량이 같은 두 줄 · 고객 CI 없음).
-    하나씩 보면 어느 줄인지 모르지만, 같은 공장 주문번호의 출하를 함께 보면 단가로 가려진다."""
+    하나씩 보면 어느 줄인지 모르지만, 같은 공장 PO 번호의 출하를 함께 보면 단가로 가려진다."""
     lines = (("0120A001", "12", "19000"), ("0120A002", "12", "6300"))
     s1 = ship("DN-1", "ORD-1", day="2026-08-06", lines=(("ACMEB-00000002", "12", "ACMEB/Y", "2400"),))
     s2 = ship("DN-2", "ORD-1", day="2026-08-07", lines=(("ACMEA-00000001", "12", "ACMEA/X", "8000"),))

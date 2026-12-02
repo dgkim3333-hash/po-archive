@@ -250,8 +250,8 @@ def build(files: list[tuple[str, dict]]) -> tuple[list[Po], list[Shipment], list
         else:
             qtys = (versions[FDN] or versions[FCI])[0]
             if len({squash(o) for o in orders}) > 1:
-                broken = "공장 주문번호가 여럿"
-                problems.append(Problem(what, f"같은 공장 번호의 서류에 공장 주문번호가 여럿입니다({', '.join(orders)}). 이 출하는 넣지 않았습니다"))
+                broken = "공장 PO 번호가 여럿"
+                problems.append(Problem(what, f"같은 공장 번호의 서류에 공장 PO 번호가 여럿입니다({', '.join(orders)}). 이 출하는 넣지 않았습니다"))
                 orders = []
 
         def first(key: str, kind: str) -> str:

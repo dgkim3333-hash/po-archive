@@ -126,7 +126,7 @@ def test_po_of_the_main_program_with_other_items_is_not_filled_with_our_codes(bo
 
 # ---- 있는 값을 망가뜨리던 길 ----
 def test_cells_filled_in_later_survive_another_apply(box):
-    """수량이 같아 공장 코드를 못 가린 PO: 나중에 사람(또는 지금 프로그램)이 공장 코드 · 공장 주문번호를 채웠다. 다시 넣어도 지워지지 않는다."""
+    """수량이 같아 공장 코드를 못 가린 PO: 나중에 사람(또는 지금 프로그램)이 공장 코드 · 공장 PO 번호를 채웠다. 다시 넣어도 지워지지 않는다."""
     root, data = box
     same = (("0120A001", "A", "12", ""), ("0120A002", "B", "12", ""))
     put(root, data, "ACME/PO.pdf", [po_doc(items=same)])
@@ -176,16 +176,16 @@ def test_code_table_rows_with_a_memo_or_a_blank_factory_code_are_respected(box):
     ws = wb.active
     ws.title = "공장코드"
     ws.append(CODE_COLUMNS)
-    ws.append(["0120A002", None, None, None, None, None, None, "공장에 물어볼 것"])      # 고객 품목코드만 있고 공장 코드는 빈 줄
-    ws.append([None, None, None, None, None, None, None, "여기부터 2027년"])            # 메모만 있는 줄
+    ws.append([None, "0120A002", None, None, None, None, None, None, None, "공장에 물어볼 것"])      # 품목코드만 있고 공장 코드는 빈 줄
+    ws.append([None, None, None, None, None, None, None, None, None, "여기부터 2027년"])            # 메모만 있는 줄
     wb.save(data / CODE_FILE)
     complete_order(root, data)
     run(data, "scan", str(root))
     run(data, "apply", "ACME")
     cells = [[c.value for c in r] for r in openpyxl.load_workbook(data / CODE_FILE).worksheets[0].iter_rows(min_row=2)]
-    assert cells[0][:2] == ["0120A002", "ACMEB-00000002"] and cells[0][7] == "공장에 물어볼 것"      # 빈 칸을 채운다(줄을 또 만들지 않는다)
-    assert cells[1] == [None] * 7 + ["여기부터 2027년"]                                              # 남의 메모 줄에 겹쳐 적지 않는다
-    assert cells[2][:2] == ["0120A001", "ACMEA-00000001"] and cells[2][7] is None
+    assert cells[0][:4] == [None, "0120A002", "ACMEB", "ACMEB-00000002"] and cells[0][9] == "공장에 물어볼 것"      # 빈 칸을 채운다(줄을 또 만들지 않는다)
+    assert cells[1] == [None] * 9 + ["여기부터 2027년"]                                              # 남의 메모 줄에 겹쳐 적지 않는다
+    assert cells[2][:4] == [None, "0120A001", "ACMEA", "ACMEA-00000001"] and cells[2][9] is None
     assert len(load_codes(data / CODE_FILE)) == 2 and len(cells) == 3
 
 
