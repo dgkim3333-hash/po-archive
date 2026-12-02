@@ -230,11 +230,14 @@ def add_codes(path: Path, entries: list[tuple[str, str, str, str, str, str]], no
                 if column not in at:                   # 모양을 바꾸지 않는 표에는 Item · Factory Item 칸이 없다
                     continue
                 if fill_only and (column == CUSTOMER or _text(ws.cell(row_no, at[column]).value)):
-                    continue                           # 있는 글은 그대로 둔다
+                    continue                           # 있는 글은 그대로 둔다(기다리던 줄의 확인 칸 · 메모 · Item 도)
                 cell = ws.cell(row_no, at[column], value)
                 if column in (ITEM, CUSTOMER, FACTORY_ITEM, FACTORY, SPEC):
                     cell.number_format = "@"
             report["added"].append(customer)
+            item_cell = _text(ws.cell(row_no, at[ITEM]).value) if ITEM in at else ""
+            if item_cell and items.get(item_code(customer)) and squash(item_cell) == squash(items[item_code(customer)]):
+                report["items"].append(f"{item_cell}({customer})")      # 새 줄에 함께 적은 Item 도 알린다
         for r in range(2, last + 1):
             got = fills.get(item_code(_text(ws.cell(r, at[CUSTOMER]).value)))
             if got is not None and not spec_key(_text(ws.cell(r, at[SPEC]).value)) and _text(ws.cell(r, at[FACTORY]).value):

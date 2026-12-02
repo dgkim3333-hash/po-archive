@@ -110,6 +110,29 @@ def owners(log: list[dict]) -> dict[str, str]:
     return mine
 
 
+def _table_items(path: Path) -> dict[str, str]:
+    """공장코드 파일의 품목코드 열쇠 → 적혀 있는 Item(빈 칸은 빼고). 읽지 못하면 빈 표."""
+    import io
+
+    import openpyxl
+
+    from archive.names import ITEM, ITEM_CODE, canon
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(Path(path).read_bytes()), data_only=True)
+    except Exception:
+        return {}
+    try:
+        rows = list(wb.worksheets[0].iter_rows(values_only=True))
+    finally:
+        wb.close()
+    header = [canon(v) for v in (rows[0] if rows else [])]
+    if ITEM not in header or ITEM_CODE not in header:
+        return {}
+    a, b = header.index(ITEM), header.index(ITEM_CODE)
+    return {item_code(row[b]): str(row[a]).strip() for row in rows[1:]
+            if len(row) > max(a, b) and row[a] not in (None, "") and row[b] not in (None, "")}
+
+
 def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
     """그 고객의 읽은 내용을 두 파일에 넣고, 화면에 보일 줄들을 돌려준다."""
     data = Path(data)
@@ -294,6 +317,14 @@ def apply_customer(data: Path, customer: str, now: datetime) -> list[str]:
         lines.append(f"공장코드: 사양 코드 {len(report['filled'])}칸을 채웠습니다 — {', '.join(report['filled'])}")
     if report["items"]:
         lines.append(f"공장코드: Item {len(report['items'])}칸을 채웠습니다 — {', '.join(report['items'])}")
+    wrote = {text.rsplit("(", 1)[1].rstrip(")") for text in report["items"]}
+    other = sorted({f"{entry[0]}" for entry in entries if item_code(entry[0]) in items} - wrote) if items and (data / CODE_FILE).exists() else []
+    if other:       # 표에 이미 다른 품목이 적혀 있으면 바꾸지 않는다. 서류의 것과 다른지는 사람이 본다
+        table_items = _table_items(data / CODE_FILE)
+        differ = [f"{code}: 표 {table_items[item_code(code)]} · 서류 {items[item_code(code)]}" for code in other
+                  if table_items.get(item_code(code)) and squash(table_items[item_code(code)]) != squash(items[item_code(code)])]
+        if differ:
+            notes.append("공장코드 파일의 Item 이 서류에 적힌 품목과 다릅니다. 바꾸지 않았습니다 — " + ", ".join(differ))
     if not (added or changed or removed or report["added"] or report["filled"] or report["items"] or any(c for _, c in filled)):
         lines.append("새로 넣은 것이 없습니다")
     lines.extend(f"알림: {note}" for note in notes)

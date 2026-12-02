@@ -41,9 +41,18 @@ def item_prefix(value) -> str:
     """품목 글이 「품목-품목코드」(예 ACMEITEM0X-0120A001)일 때 앞의 품목(Item)을 적힌 글자 그대로. 그 모양이 아니면 빈 글자."""
     text = str(value).strip() if value is not None and not isinstance(value, bool) else ""
     joined = _JOINED.match(text.casefold())
-    if joined and _looks_like_code(joined.group(2)):
+    if joined and _looks_like_code(joined.group(2)) and _looks_like_item(joined.group(1)):
         return text[:len(joined.group(1))]
     return ""
+
+
+ITEM_MIN = 6      # 품목(Item)은 이보다 짧지 않다. 짧은 앞머리(M8 · REV2 · 2026 · PCT)를 품목으로 적지 않는다
+
+
+def _looks_like_item(text: str) -> bool:
+    """품목(Item)으로 볼 수 있는 글: 6글자 이상 · 글자와 숫자가 함께 · 품목코드 모양(8글자)은 아님. PO 작업실과 같은 규칙."""
+    return (len(text) >= ITEM_MIN and any(ch.isdigit() for ch in text) and any(ch.isalpha() for ch in text)
+            and not _looks_like_code(text))
 
 
 def item_from(part, desc) -> str:

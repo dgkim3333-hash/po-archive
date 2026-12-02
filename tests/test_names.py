@@ -288,3 +288,43 @@ def test_a_table_that_keeps_its_old_shape_gets_no_item(box):
     before = path.read_bytes()
     report = add_codes(path, [("0120A009", "ACMEZ-00000009", "", "ACMEITEM0X-0120A009 Old unit", "시험", "시험")], NOW, work_dir(data) / "백업")
     assert report["items"] == [] and report["same"] == ["0120A009"] and path.read_bytes() == before
+
+
+# ---- 2026-12-02 마지막 검증에서 나온 것 ----
+@pytest.mark.parametrize("text, expected", [
+    ("ACMEITEM0X-0120A001", "ACMEITEM0X"), ("10B14749GF1-0120A001", "10B14749GF1"),
+    ("M8-0120A001", ""), ("REV2-0120A001", ""), ("2026-0120A001", ""), ("ACMEA-0120A001", ""), ("PCT-0120A001", ""),
+    ("0120A002-0120A001", ""), ("0120A001--CDU300XL", ""), ("202612-0120A001", ""), ("ABCDEFGH-0120A001", ""),
+])
+def test_only_a_word_that_looks_like_an_item_is_taken(text, expected):
+    from archive.keys import item_prefix
+    assert item_prefix(text) == expected
+
+
+def test_apply_tells_the_item_it_wrote_on_a_new_row_and_an_item_that_differs(box):
+    root, data = box
+    joined_order(root, data)
+    run(data, "scan", str(root))
+    out = run(data, "apply", "ACME")
+    assert "공장코드: Item 1칸을 채웠습니다 — ACMEITEM0X(0120A001)" in out, out      # 새 줄에 함께 적은 것도 알린다
+    wb = openpyxl.load_workbook(data / CODE_FILE)
+    wb.worksheets[0].cell(2, 1).value = "HANDITEM01"                            # 사람이 다른 품목으로 고쳐 적었다
+    wb.save(data / CODE_FILE)
+    joined_order(root, data, "PO-2002", "DN-0002", "140000000002", "04")
+    run(data, "scan", str(root))
+    out = run(data, "apply", "ACME")
+    assert "Item 이 서류에 적힌 품목과 다릅니다" in out and "표 HANDITEM01 · 서류 ACMEITEM0X" in out, out
+    assert openpyxl.load_workbook(data / CODE_FILE).worksheets[0].cell(2, 1).value == "HANDITEM01"
+
+
+def test_nothing_to_write_makes_no_backup(box):
+    _, data = box
+    path = data / CODE_FILE
+    backup = work_dir(data) / "백업"
+    entry = [("0120A001", "ACMEA-00000001", "", "ACMEITEM0X-0120A001 Coolant unit", "보관 서류 ACME/PO-1", "보관 서류로 맞춤")]
+    add_codes(path, entry, NOW, backup)
+    made = len(list(backup.glob("*"))) if backup.exists() else 0
+    stamp = path.stat().st_mtime_ns
+    report = add_codes(path, entry, NOW, backup)
+    assert report["added"] == [] and report["items"] == [] and path.stat().st_mtime_ns == stamp
+    assert (len(list(backup.glob("*"))) if backup.exists() else 0) == made      # 바뀐 것이 없으면 백업도 만들지 않는다
